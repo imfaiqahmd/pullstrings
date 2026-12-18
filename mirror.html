@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Breathe on the mirror</title>
+<meta name="description" content="An interactive webcam mirror for the Feel the Knowledge installation. Breathe into the microphone to fog the mirror, then wipe the fog with your hand to decode a hidden message underneath.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;height:100%;background:#050608;color:#eef1f5;font:16px/1.5 Inter,system-ui,sans-serif;overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#prompt{position:fixed;left:0;right:0;bottom:8vh;text-align:center;font:italic 400 clamp(22px,3vw,34px)/1.2 'Instrument Serif',Georgia,serif;color:#eef1f5;text-shadow:0 0 20px #000;transition:opacity .6s;pointer-events:none;z-index:2;padding:0 16px}
+#hud{position:fixed;left:16px;bottom:14px;font-size:13px;color:#8a93a3;z-index:2;max-width:60vw}
+#breathe{position:fixed;right:16px;bottom:14px;z-index:3;display:none;user-select:none;-webkit-user-select:none;touch-action:none}
+#start{position:fixed;inset:0;display:grid;place-items:center;background:#050608ee;z-index:5}
+#start>div{text-align:center;max-width:560px;padding:24px}
+h1{font:400 clamp(48px,8vw,84px)/1 'Instrument Serif',Georgia,serif;margin:0 0 6px}
+.kick{font:italic 400 22px 'Instrument Serif',Georgia,serif;color:#ff6b5b;margin:0 0 18px}
+p{margin:0 0 14px;color:#c9cfd9}
+button{font:500 16px Inter,sans-serif;padding:14px 22px;border-radius:12px;border:0;margin:6px;cursor:pointer;min-height:44px}
+button:focus-visible{outline:3px solid #ff6b5b;outline-offset:2px}
+.pri{background:#eef1f5;color:#0b0d12}.sec{background:#1a1e27;color:#eef1f5}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<video id="cam" playsinline muted style="display:none"></video>
+<div id="prompt"></div>
+<div id="hud"></div>
+<button id="breathe" class="sec">Hold to breathe</button>
+<div id="start"><div>
+<h1>Breathe on the mirror</h1>
+<p class="kick">Feel the knowledge</p>
+<p>Breathe into the microphone and the mirror fogs up. Then wipe the fog with your hand to uncover what is hidden underneath. Only what you touch becomes clear, and it fades again if you leave it.</p>
+<button class="pri" id="go">Start with camera and microphone</button><button class="sec" id="mouse">Try with the mouse</button>
+<p id="msg" style="color:#ff6b5b;font-size:14px;margin-top:10px"></p>
+</div></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+<script>
+{
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const video = document.getElementById('cam');
+const promptEl = document.getElementById('prompt'), hudEl = document.getElementById('hud');
+const breatheBtn = document.getElementById('breathe');
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, k) => a + (b - a) * k;
+const rand = (a, b) => a + Math.random() * (b - a);
+
+const MSG = [
+  { en: 'Knowledge isn\u2019t given. It\u2019s switched on by curiosity.', de: 'Wissen wird nicht gegeben. Neugier schaltet es ein.' },
+  { en: 'Nobody ever sees all of it at once.', de: 'Niemand sieht jemals alles auf einmal.' },
+  { en: 'Every question leaves a clear spot.', de: 'Jede Frage hinterl\u00e4sst eine klare Stelle.' },
+  { en: 'What you stop touching fades again.', de: 'Was du nicht mehr ber\u00fchrst, verblasst wieder.' },
+  { en: 'Curiosity is the hand that wipes the glass.', de: 'Neugier ist die Hand, die das Glas wischt.' }
+];
+const GLYPHS = 'ABCDEFGHJKLMNPQRSTUVWXYZ0123456789#%&?!+=/<>';
+
+let W = 0, H = 0, DPR = 1;
+const FS = 10;
+let fw = 0, fh = 0, fog = null, rev = null, grain = null;
+const fogC = document.createElement('canvas'), fogX = fogC.getContext('2d');
+const revC = document.createElement('canvas'), revX = revC.getContext('2d');
+const txtC = document.createElement('canvas'), txtX = txtC.getContext('2d');
+const camC = document.createElement('canvas'), camX = camC.getContext('2d', { willReadFrequently: true });
+let fogImg = null, revImg = null, GW = 128, GH = 72;
+
+let mi = 0, chars = [], fontSize = 40, deY = 0;
+let state = 'breathe', doneT = 0, stateT = 0;
+
+function resize() {
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = innerWidth; H = innerHeight;
+  cv.width = W * DPR; cv.height = H * DPR; ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  fw = Math.ceil(W / FS); fh = Math.ceil(H / FS);
+  fog = new Float32Array(fw * fh); rev = new Float32Array(fw * fh); grain = new Float32Array(fw * fh);
+  for (let i = 0; i < grain.length; i++) grain[i] = Math.random();
+  fogC.width = revC.width = fw; fogC.height = revC.height = fh;
+  fogImg = fogX.createImageData(fw, fh); revImg = revX.createImageData(fw, fh);
+  txtC.width = W * DPR; txtC.height = H * DPR; txtX.setTransform(DPR, 0, 0, DPR, 0, 0);
+  GW = 128; GH = Math.max(40, Math.round(GW * H / W)); camC.width = GW; camC.height = GH;
+  layoutMessage();
+  if (state !== 'breathe') setState('breathe');
+}
+
+function layoutMessage() {
+  const m = MSG[mi];
+  fontSize = clamp(W * 0.06, 30, 84);
+  txtX.font = `400 ${fontSize}px 'Instrument Serif', Georgia, serif`;
+  const maxW = W * 0.8, words = m.en.split(' '), lines = [];
+  let line = '';
+  for (const w of words) {
+    const t = line ? line + ' ' + w : w;
+    if (txtX.measureText(t).width > maxW && line) { lines.push(line); line = w; } else line = t;
+  }
+  lines.push(line);
+  const lh = fontSize * 1.15, y0 = H * 0.42 - (lines.length - 1) * lh / 2;
+  chars = [];
+  lines.forEach((ln, li) => {
+    const lw = txtX.measureText(ln).width;
+    let x = W / 2 - lw / 2;
+    for (const ch of ln) {
+      const cw = txtX.measureText(ch).width;
+      chars.push({ ch, x: x + cw / 2, y: y0 + li * lh, d: ch === ' ' ? 1 : 0, g: GLYPHS[(Math.random() * GLYPHS.length) | 0], gt: 0 });
+      x += cw;
+    }
+  });
+  deY = y0 + (lines.length - 1) * lh + fontSize * 0.95;
+}
+
+function setState(s) {
+  state = s; stateT = 0;
+  if (s === 'breathe') prompt(micOk || !started ? 'Breathe on the mirror' : 'Hold the button or Space to breathe on the mirror');
+  if (s === 'wipe') prompt('Now wipe the fog away with your hand');
+  if (s === 'done') prompt('');
+}
+let lastPrompt = '';
+function prompt(t) {
+  if (t === lastPrompt) return; lastPrompt = t;
+  promptEl.style.opacity = 0;
+  setTimeout(() => { promptEl.textContent = t; promptEl.style.opacity = 1; }, 300);
+}
+function hud(t) { hudEl.textContent = t; }
+
+/* ---------- breath: microphone, button or Space ---------- */
+let AC = null, an = null, abuf = null, micOk = false, floorL = 0.01, breathKey = false, started = false;
+async function startMic() {
+  try {
+    const st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    AC = AC || new (window.AudioContext || window.webkitAudioContext)();
+    if (AC.state === 'suspended') AC.resume();
+    const src = AC.createMediaStreamSource(st);
+    an = AC.createAnalyser(); an.fftSize = 1024; abuf = new Float32Array(an.fftSize);
+    src.connect(an); micOk = true;
+  } catch (e) { micOk = false; breatheBtn.style.display = 'block'; }
+  setState(state);
+}
+function breathLevel(dt) {
+  let b = breathKey ? 1 : 0;
+  if (micOk) {
+    an.getFloatTimeDomainData(abuf);
+    let s = 0; for (let i = 0; i < abuf.length; i++) s += abuf[i] * abuf[i];
+    const rms = Math.sqrt(s / abuf.length);
+    if (rms < floorL * 2.5) floorL = lerp(floorL, rms, Math.min(1, dt * 0.8));
+    floorL = Math.max(floorL, 0.002);
+    b = Math.max(b, clamp((rms - floorL * 3 - 0.008) / 0.07, 0, 1));
+  }
+  return b;
+}
+breatheBtn.addEventListener('pointerdown', e => { breathKey = true; breatheBtn.setPointerCapture(e.pointerId); });
+breatheBtn.addEventListener('pointerup', () => breathKey = false);
+breatheBtn.addEventListener('pointercancel', () => breathKey = false);
+addEventListener('keydown', e => { if (e.code === 'Space') { breathKey = true; e.preventDefault(); } });
+addEventListener('keyup', e => { if (e.code === 'Space') breathKey = false; });
+
+/* ---------- wipers: mouse, touch and hands ---------- */
+const wipers = {};
+function wipeAt(id, x, y, r) {
+  const w = wipers[id];
+  if (w) {
+    const steps = Math.max(1, Math.ceil(Math.hypot(x - w.x, y - w.y) / (r * 0.3)));
+    for (let k = 1; k <= steps; k++) wipeCircle(lerp(w.x, x, k / steps), lerp(w.y, y, k / steps), r, 1 / steps);
+  } else wipeCircle(x, y, r, 1);
+  wipers[id] = { x, y, r, t: performance.now() };
+}
+function wipeCircle(x, y, r, k) {
+  const cx = x / FS, cy = y / FS, cr = r / FS;
+  const x0 = Math.max(0, Math.floor(cx - cr)), x1 = Math.min(fw - 1, Math.ceil(cx + cr));
+  const y0 = Math.max(0, Math.floor(cy - cr)), y1 = Math.min(fh - 1, Math.ceil(cy + cr));
+  for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) {
+    const d = Math.hypot(i - cx, j - cy) / cr;
+    if (d >= 1) continue;
+    const a = Math.sqrt(1 - d) * k * 0.55, idx = j * fw + i, before = fog[idx];
+    fog[idx] = Math.max(0, before - a);
+    if (before > 0.2 && state !== 'breathe') rev[idx] = Math.min(1, rev[idx] + a * 1.4);
+  }
+}
+const mouse = {};
+cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); mouse[e.pointerId] = true; delete wipers['m' + e.pointerId]; wipeAt('m' + e.pointerId, e.clientX, e.clientY, 70); });
+cv.addEventListener('pointermove', e => { if (mouse[e.pointerId]) wipeAt('m' + e.pointerId, e.clientX, e.clientY, 70); });
+const up = e => { delete mouse[e.pointerId]; delete wipers['m' + e.pointerId]; };
+cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+
+let hands = null, handRes = [], camOk = false;
+async function startCam() {
+  try {
+    const st = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: 'user' }, audio: false });
+    video.srcObject = st; await video.play(); camOk = true;
+  } catch (e) { hud('Camera not available. You can wipe with the mouse or your finger.'); return; }
+  if (typeof Hands === 'undefined') { hud('Hand tracking could not load (check the internet). The mouse still works.'); return; }
+  hud('Loading hand tracking\u2026');
+  hands = new Hands({ locateFile: f => 'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/' + f });
+  hands.setOptions({ maxNumHands: 2, modelComplexity: 0, minDetectionConfidence: 0.55, minTrackingConfidence: 0.5 });
+  hands.onResults(r => { handRes = r.multiHandLandmarks || []; });
+  try { if (hands.initialize) await hands.initialize(); } catch (e) { hud('Hand tracking failed to start. The mouse still works.'); hands = null; return; }
+  hud('');
+  pump();
+}
+async function pump() {
+  if (video.readyState >= 2) { try { await hands.send({ image: video }); } catch (e) {} }
+  requestAnimationFrame(pump);
+}
+let handPts = [];
+function processHands() {
+  handPts = [];
+  for (let i = 0; i < 2; i++) {
+    const lm = handRes[i];
+    if (!lm) { delete wipers['h' + i]; continue; }
+    const P = k => [(1 - lm[k].x) * W, lm[k].y * H];
+    const ids = [0, 5, 9, 13, 17];
+    let px = 0, py = 0; for (const k of ids) { const p = P(k); px += p[0]; py += p[1]; }
+    px /= 5; py /= 5;
+    const a = P(0), b = P(9);
+    const r = clamp(Math.hypot(a[0] - b[0], a[1] - b[1]) * 1.15, 45, 180);
+    wipeAt('h' + i, px, py, r);
+    handPts.push({ x: px, y: py, r });
+  }
+}
+
+/* ---------- drawing ---------- */
+const amb = Array.from({ length: 160 }, () => ({ x: Math.random(), y: Math.random(), s: rand(0.5, 2), v: rand(0.002, 0.01) }));
+function drawMirror() {
+  if (camOk && video.readyState >= 2) {
+    const vw = video.videoWidth, vh = video.videoHeight, ar = GW / GH;
+    let sw = vw, sh = vw / ar; if (sh > vh) { sh = vh; sw = vh * ar; }
+    camX.save(); camX.translate(GW, 0); camX.scale(-1, 1);
+    camX.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, GW, GH);
+    camX.restore();
+    const d = camX.getImageData(0, 0, GW, GH).data;
+    const cw = W / GW, ch = H / GH;
+    const paths = [new Path2D(), new Path2D(), new Path2D(), new Path2D()];
+    for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) {
+      const o = (j * GW + i) * 4;
+      const l = (d[o] * 0.3 + d[o + 1] * 0.59 + d[o + 2] * 0.11) / 255;
+      const lc = clamp((l - 0.12) * 1.5, 0, 1);
+      if (lc < 0.05) continue;
+      const s = Math.min(cw, ch) * (0.25 + lc * 0.65);
+      paths[Math.min(3, (lc * 4) | 0)].rect(i * cw + (cw - s) / 2, j * ch + (ch - s) / 2, s, s);
+    }
+    ['rgba(170,185,210,.25)', 'rgba(195,208,228,.45)', 'rgba(220,228,242,.7)', 'rgba(245,248,255,.95)'].forEach((c, k) => { ctx.fillStyle = c; ctx.fill(paths[k]); });
+  } else {
+    for (const p of amb) {
+      p.y -= p.v * 0.016; if (p.y < 0) p.y = 1;
+      ctx.fillStyle = 'rgba(210,220,240,.35)'; ctx.fillRect(p.x * W, p.y * H, p.s, p.s);
+    }
+  }
+}
+
+function drawText(dt) {
+  txtX.clearRect(0, 0, W, H);
+  txtX.font = `400 ${fontSize}px 'Instrument Serif', Georgia, serif`;
+  txtX.textAlign = 'center'; txtX.textBaseline = 'middle';
+  let all = true;
+  for (const c of chars) {
+    if (c.ch === ' ') continue;
+    const i = clamp((c.x / FS) | 0, 0, fw - 1), j = clamp((c.y / FS) | 0, 0, fh - 1);
+    const rv = rev[j * fw + i];
+    let near = false;
+    for (const h of handPts) if (Math.hypot(h.x - c.x, h.y - c.y) < h.r * 1.2) near = true;
+    for (const k in wipers) { const w = wipers[k]; if (k[0] === 'm' && Math.hypot(w.x - c.x, w.y - c.y) < w.r * 1.2) near = true; }
+    if (state === 'wipe' && rv > 0.45) c.d = Math.min(1, c.d + dt * (near ? 0.8 : 0.06));
+    if (c.d < 1) {
+      all = false;
+      c.gt -= dt; if (c.gt <= 0) { c.g = GLYPHS[(Math.random() * GLYPHS.length) | 0]; c.gt = 0.07; }
+      txtX.fillStyle = `rgba(255,107,91,${0.55 + c.d * 0.45})`;
+      txtX.fillText(c.g, c.x, c.y);
+    } else {
+      txtX.fillStyle = '#f5f1ea';
+      txtX.fillText(c.ch, c.x, c.y);
+    }
+  }
+  if (state !== 'done') {
+    const px = revImg.data;
+    for (let k = 0; k < rev.length; k++) { px[k * 4] = px[k * 4 + 1] = px[k * 4 + 2] = 255; px[k * 4 + 3] = rev[k] * 255; }
+    revX.putImageData(revImg, 0, 0);
+    txtX.save(); txtX.setTransform(1, 0, 0, 1, 0, 0);
+    txtX.globalCompositeOperation = 'destination-in'; txtX.imageSmoothingEnabled = true;
+    txtX.drawImage(revC, 0, 0, txtC.width, txtC.height);
+    txtX.restore();
+    ctx.drawImage(txtC, 0, 0, W, H);
+  } else {
+    const a = clamp(doneT / 0.8, 0, 1) * clamp((6 - doneT) / 1, 0, 1);
+    ctx.save(); ctx.globalAlpha = Math.max(a, 0);
+    ctx.shadowColor = 'rgba(255,107,91,.5)'; ctx.shadowBlur = 30;
+    ctx.drawImage(txtC, 0, 0, W, H);
+    ctx.shadowBlur = 0;
+    ctx.font = `italic 400 ${Math.max(18, fontSize * 0.42)}px 'Instrument Serif', Georgia, serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#ff8a7c';
+    ctx.fillText(MSG[mi].de, W / 2, deY);
+    ctx.restore();
+  }
+  return all;
+}
+
+function drawFog(t) {
+  const px = fogImg.data;
+  for (let k = 0; k < fog.length; k++) {
+    const f = clamp(fog[k], 0, 1);
+    const g = grain[k];
+    const v = 214 + g * 14;
+    px[k * 4] = v; px[k * 4 + 1] = v + 6; px[k * 4 + 2] = v + 16;
+    px[k * 4 + 3] = Math.pow(f, 0.85) * (215 + g * 25);
+  }
+  fogX.putImageData(fogImg, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.save(); ctx.filter = `blur(${Math.round(FS * 1.1)}px)`;
+  ctx.drawImage(fogC, -FS, -FS, W + FS * 2, H + FS * 2);
+  ctx.restore();
+}
+
+function drawHands() {
+  for (const h of handPts) {
+    ctx.strokeStyle = 'rgba(255,107,91,.55)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(h.x, h.y, h.r, 0, 7); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,107,91,.85)';
+    ctx.beginPath(); ctx.arc(h.x, h.y, 4, 0, 7); ctx.fill();
+  }
+}
+
+let last = performance.now(), breathAcc = 0;
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now; stateT += dt;
+  if (hands) processHands();
+  const b = started ? breathLevel(dt) : 0;
+  let mean = 0;
+  const cx = W / 2, cy = H * 0.5, R = Math.hypot(W, H) * 0.55;
+  for (let j = 0; j < fh; j++) for (let i = 0; i < fw; i++) {
+    const k = j * fw + i;
+    if (b > 0 && state !== 'done') {
+      const d = Math.hypot(i * FS - cx, j * FS - cy) / R;
+      fog[k] = Math.min(1, fog[k] + b * dt * 1.5 * clamp(1.25 - d, 0.2, 1) * (0.85 + grain[k] * 0.3));
+    }
+    if (state === 'wipe') {
+      fog[k] = Math.min(1, fog[k] + dt * 0.012);
+      if (fog[k] > 0.55) rev[k] = Math.max(0, rev[k] - dt * 0.12);
+    }
+    if (state === 'done' && doneT > 4.5) fog[k] = Math.max(0, fog[k] - dt * 1.2);
+    if (state === 'breathe' && b < 0.05) fog[k] = Math.max(0, fog[k] - dt * 0.04);
+    mean += fog[k];
+  }
+  mean /= fog.length;
+
+  if (state === 'breathe' && mean > 0.5) setState('wipe');
+
+  ctx.fillStyle = '#050608'; ctx.fillRect(0, 0, W, H);
+  drawMirror();
+  const all = drawText(dt);
+  drawFog(now / 1000);
+  drawHands();
+
+  if (state === 'wipe' && all) { setState('done'); doneT = 0; }
+  if (state === 'done') {
+    doneT += dt;
+    if (doneT > 6.2) {
+      mi = (mi + 1) % MSG.length; rev.fill(0); layoutMessage();
+      setState('breathe');
+      prompt('Breathe again to find the next one');
+    }
+  }
+  requestAnimationFrame(frame);
+}
+addEventListener('resize', resize);
+resize();
+requestAnimationFrame(frame);
+
+const startEl = document.getElementById('start'), msgEl = document.getElementById('msg');
+document.getElementById('go').addEventListener('click', () => {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { msgEl.textContent = 'This browser can\u2019t use the camera here. Open the page in Chrome, or try with the mouse.'; return; }
+  startEl.style.display = 'none'; started = true; setState('breathe');
+  startMic(); startCam();
+});
+document.getElementById('mouse').addEventListener('click', () => {
+  startEl.style.display = 'none'; started = true; micOk = false; breatheBtn.style.display = 'block';
+  lastPrompt = ''; setState('breathe');
+  hud('Hold the button (or Space) to breathe, then drag to wipe.');
+});
+}
+</script>
+</body>
+</html>
