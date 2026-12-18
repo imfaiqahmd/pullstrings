@@ -114,6 +114,8 @@ function newPuff(p) {
 
 /* ---------- layout ---------- */
 let RING = 40;
+const quality = { dpr: 1.5, fogDiv: 4, slow: 0, fast: 0, level: 0 };
+const vigC = document.createElement('canvas'), vigX = vigC.getContext('2d');
 function makeDecor(x) {
   const size = S * 0.026, gap = size * 1.3, n = clamp(Math.round(rand(0.18, 0.34) * H / gap), 4, 24);
   const pool = LANGS.flatMap(L => L.nodes), nodes = [];
@@ -121,14 +123,18 @@ function makeDecor(x) {
   return { x, size, gap, nodes };
 }
 function resize() {
-  DPR = Math.min(2, window.devicePixelRatio || 1);
+  DPR = Math.min(quality.dpr, window.devicePixelRatio || 1);
   W = innerWidth; H = innerHeight; S = Math.min(W, H * 0.62); floorY = H * 0.86;
   cv.width = W * DPR; cv.height = H * DPR; ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  for (const c of [fogB, fogF]) { c.width = Math.ceil(W / 3); c.height = Math.ceil(H / 3); }
+  for (const c of [fogB, fogF]) { c.width = Math.ceil(W / quality.fogDiv); c.height = Math.ceil(H / quality.fogDiv); }
+  vigC.width = Math.ceil(W / 2); vigC.height = Math.ceil(H / 2);
+  const vg = vigX.createRadialGradient(vigC.width / 2, vigC.height / 2, Math.min(vigC.width, vigC.height) * 0.3, vigC.width / 2, vigC.height / 2, Math.max(vigC.width, vigC.height) * 0.72);
+  vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.6)'); vigX.clearRect(0, 0, vigC.width, vigC.height); vigX.fillStyle = vg; vigX.fillRect(0, 0, vigC.width, vigC.height);
   RING = clamp(S * 0.068, 24, 84);
+  frameNo = 0;
   decor = [0.08, 0.2, 0.8, 0.92].map(x => makeDecor(x * W));
   if (active) { const li = active.li; active = null; lowerThread(li); }
-  if (!fog.length) fog = Array.from({ length: 46 }, (_, i) => ({ front: i % 3 === 0 })).map(p => { newPuff(p); p.t = rand(0, 10); return p; });
+  if (!fog.length) fog = Array.from({ length: 56 }, (_, i) => ({ front: i % 3 === 0 })).map(p => { newPuff(p); p.t = rand(0, 10); return p; });
 }
 
 /* ---------- the active thread: lowers from the fog with a ring at its end ---------- */
@@ -440,15 +446,17 @@ async function startCam() {
   if (typeof Hands === 'undefined') { hud('Hand tracking could not load. Check the internet connection.'); return; }
   hud('Loading hand tracking\u2026');
   hands = new Hands({ locateFile: f => 'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/' + f });
-  hands.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+  hands.setOptions({ maxNumHands: 2, modelComplexity: 0, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
   hands.onResults(r => { const L = r.multiHandLandmarks || [], hd = r.multiHandedness || []; handRes = L.map((lm, i) => ({ lm, label: hd[i] && hd[i].label })); fresh = true; });
   try { if (hands.initialize) await hands.initialize(); } catch (e) { hud('Hand tracking failed to start.'); hands = null; return; }
   hud('');
   pump();
 }
+let lastSend = 0;
 async function pump() {
-  if (video.readyState >= 2) { try { await hands.send({ image: video }); } catch (e) {} }
-  requestAnimationFrame(pump);
+  const t0 = performance.now();
+  if (video.readyState >= 2 && t0 - lastSend > 30) { lastSend = t0; try { await hands.send({ image: video }); } catch (e) {} }
+  setTimeout(() => requestAnimationFrame(pump), Math.max(0, 33 - (performance.now() - t0)));
 }
 function toScreen(lm) {
   const vw = video.videoWidth || 960, vh = video.videoHeight || 540, ar = W / H;
@@ -687,8 +695,9 @@ function drawBackground() {
   g.addColorStop(0, rgba(tint, 0.24)); g.addColorStop(0.55, rgba(tint, 0.07)); g.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
 }
-function drawFog(layerC, layerX, front, alpha) {
+function drawFog(layerC, layerX, front, alpha, refresh) {
   const w = layerC.width, h = layerC.height, sc = w / W;
+  if (refresh) {
   layerX.globalCompositeOperation = 'source-over'; layerX.clearRect(0, 0, w, h);
   for (const p of fog) {
     if (p.front !== front) continue;
@@ -699,6 +708,7 @@ function drawFog(layerC, layerX, front, alpha) {
   }
   layerX.globalAlpha = 1; layerX.globalCompositeOperation = 'source-atop';
   layerX.fillStyle = rgba(mix([228, 230, 236], tint, 0.5), 0.85); layerX.fillRect(0, 0, w, h);
+  }
   ctx.save(); ctx.globalAlpha = Math.min(1, alpha * (1 + flash * 1.5)); ctx.imageSmoothingEnabled = true;
   ctx.drawImage(layerC, 0, 0, W, H); ctx.restore();
 }
@@ -742,9 +752,9 @@ function drawActive() {
     const n = ns[i], prev = ns[i - 1], ang = Math.atan2(n.x - prev.x, n.y - prev.y);
     ctx.save(); ctx.translate(n.x, n.y - lift); ctx.rotate(-ang * 0.8);
     const k = Math.max(n.glow, a.p * 0.6);
-    if (k > 0.05) { ctx.shadowColor = rgba(col, k); ctx.shadowBlur = a.size * 0.6 * k; }
     ctx.fillStyle = rgba(mix(WHITE, col, k * 0.8), 0.92 * fade);
     ctx.fillText(n.ch, 0, 0);
+    if (k > 0.05) { ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = rgba(col, 0.35 * k * fade); ctx.scale(1.08, 1.08); ctx.fillText(n.ch, 0, 0); }
     ctx.restore();
   }
   if (a.state === 'retract') {
@@ -776,6 +786,7 @@ function drawActive() {
   if (a.p > 0) { ctx.strokeStyle = rgba(col, 0.95); ctx.lineWidth = Math.max(2, S * 0.005); ctx.beginPath(); ctx.arc(r.x, r.y, R + S * 0.013, -Math.PI / 2, -Math.PI / 2 + a.p * Math.PI * 2); ctx.stroke(); }
 }
 function drawFallen() {
+  let lastFont = '';
   ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
   const size = S * 0.03;
   for (const f of fallen) {
@@ -785,7 +796,8 @@ function drawFallen() {
       al = lerp(0.8, 0.5, b) * clamp(f.s / (W * 0.12), 0, 1) * clamp((W - f.s) / (W * 0.12), 0, 1) * clamp((f.life - f.age) / 5, 0, 1);
     }
     if (al < 0.01) continue;
-    ctx.font = `500 ${sz}px ${FONT}`; ctx.fillStyle = rgba(mix(WHITE, LANGS[f.li].col, 0.35), al); ctx.fillText(f.ch, x, y);
+    const fs = `500 ${Math.round(sz)}px ${FONT}`; if (fs !== lastFont) { ctx.font = fs; lastFont = fs; }
+    ctx.fillStyle = rgba(mix(WHITE, LANGS[f.li].col, 0.35), al); ctx.fillText(f.ch, x, y);
   }
 }
 function drawProgress() {
@@ -833,24 +845,32 @@ function drawHands(gp) {
   }
 }
 function drawVignette() {
-  const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.max(W, H) * 0.72);
-  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.6)');
-  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  ctx.drawImage(vigC, 0, 0, W, H);
   if (blackout > 0.01) { ctx.fillStyle = `rgba(0,0,0,${blackout})`; ctx.fillRect(0, 0, W, H); }
 }
 
-let last = performance.now();
+let last = performance.now(), frameNo = 0;
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000); last = now; time += dt;
+  const raw = now - last, dt = Math.min(0.05, raw / 1000); last = now; time += dt;
+  if (raw > 24) quality.slow += 1; else quality.slow = Math.max(0, quality.slow - 0.5);
+  if (quality.slow > 90 && quality.level < 2) {
+    quality.level++; quality.slow = 0;
+    if (quality.level === 1) { quality.dpr = 1; } else { quality.fogDiv = 5; fog.length = Math.min(fog.length, 40); }
+    DPR = Math.min(quality.dpr, window.devicePixelRatio || 1);
+    cv.width = W * DPR; cv.height = H * DPR; ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    for (const c of [fogB, fogF]) { c.width = Math.ceil(W / quality.fogDiv); c.height = Math.ceil(H / quality.fogDiv); }
+    frameNo = 0;
+  }
   const gp = update(dt);
   drawBackground();
-  drawFog(fogB, fbX, false, 0.95);
+  frameNo++;
+  drawFog(fogB, fbX, false, 0.95, frameNo % 2 === 0 || frameNo < 3);
   drawBolts(dt);
   drawDecor();
   drawFallen();
   drawActive();
   drawMotes();
-  drawFog(fogF, ffX, true, 0.4);
+  drawFog(fogF, ffX, true, 0.48, frameNo % 2 === 1 || frameNo < 3);
   drawWord();
   drawFinale();
   drawColourGlow();
