@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Reach into the smoke</title>
-<meta name="description" content="An interactive webcam installation for Feel the Knowledge. You stand as a dark silhouette inside slow, drifting smoke. Reaching into one of the coloured circles washes the room in its light, and letters from another alphabet condense out of the smoke and dissolve again.">
+<meta name="description" content="An interactive webcam installation for Feel the Knowledge. Your hands appear as light inside drifting smoke lit by random lightning. Reaching into a coloured circle floods the room with its glow, and a few letters from another alphabet gather out of light and scatter back into the smoke.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Noto+Serif:wght@300&family=Noto+Naskh+Arabic&family=Noto+Serif+Devanagari:wght@300&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Noto+Serif:wght@400&family=Noto+Naskh+Arabic&family=Noto+Serif+Devanagari:wght@400&family=Inter:wght@400;500&display=swap" rel="stylesheet">
 <style>
 html,body{margin:0;height:100%;background:#000;color:#f2f2f0;font:16px/1.5 Inter,system-ui,sans-serif;overflow:hidden}
 canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
@@ -20,7 +20,7 @@ h1{font:400 clamp(44px,7vw,76px)/1.02 'Instrument Serif',Georgia,serif;margin:0 
 #go:hover{background:rgba(242,242,240,.08)}
 #mouse{display:block;margin:18px auto 0;background:none;border:0;color:rgba(242,242,240,.45);font:400 13px Inter,sans-serif;cursor:pointer;text-decoration:underline;text-underline-offset:3px;min-height:44px}
 button:focus-visible{outline:2px solid #f2f2f0;outline-offset:3px}
-#msg{color:#e8a39a;font-size:13px;margin-top:14px}
+#msg{color:#e8c39a;font-size:13px;margin-top:14px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -31,13 +31,13 @@ button:focus-visible{outline:2px solid #f2f2f0;outline-offset:3px}
 <div id="hud"></div>
 <div id="start"><div>
 <h1>Reach into the smoke</h1>
-<p>Stand in front of the camera, about two metres away.</p>
+<p>Stand in front of the camera and raise your hands.</p>
 <button id="go">Begin</button>
 <button id="mouse">No camera? Try it with the mouse</button>
 <div id="msg"></div>
 </div></div>
 
-<script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/selfie_segmentation.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
 <script>
 {
 const cv = document.getElementById('c'), ctx = cv.getContext('2d');
@@ -49,28 +49,23 @@ const rand = (a, b) => a + Math.random() * (b - a);
 const mix = (a, b, k) => a.map((v, i) => lerp(v, b[i], k));
 const rgba = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
 const ease = t => t * t * (3 - 2 * t);
+const easeOut = t => 1 - Math.pow(1 - t, 3);
 
 const SERIF = "'Noto Serif','Noto Naskh Arabic','Noto Serif Devanagari','Songti SC','SimSun',serif";
 const CIRCLES = [
   { col: [242, 180, 90],  set: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ\u00c4\u00d6\u00dc' },
-  { col: [70, 205, 190],  set: '\u0627\u0628\u062a\u062c\u062d\u062f\u0631\u0633\u0634\u0635\u0637\u0639\u063a\u0641\u0642\u0643\u0644\u0645\u0646\u0647\u0648\u064a\u0679\u06d2' },
-  { col: [230, 80, 85],   set: '\u0905\u0906\u0907\u0909\u090f\u0915\u0916\u0917\u091a\u091c\u091f\u0921\u0924\u0926\u0928\u092a\u092c\u092e\u092f\u0930\u0932\u0935\u0938\u0939' },
-  { col: [80, 140, 255],  set: '\u0410\u0411\u0412\u0413\u0414\u0416\u0417\u0418\u041b\u041f\u0424\u0426\u0427\u0428\u0429\u042d\u042e\u042f' },
-  { col: [160, 125, 255], set: '\u0391\u0392\u0393\u0394\u0398\u039b\u039e\u03a0\u03a3\u03a6\u03a8\u03a9' },
-  { col: [235, 235, 245], set: '\u77e5\u8bc6\u5149\u5fc3\u4eba\u5929\u6c34\u98ce\u96e8\u5b66\u95ee\u5b57\u68a6\u8a00\u6708\u7a7a\u60f3' }
+  { col: [70, 205, 190],  set: '\u0627\u0628\u062a\u062c\u062d\u062f\u0631\u0633\u0634\u0635\u0637\u0639\u063a\u0641\u0642\u0643\u0644\u0645\u0646\u0647\u0648\u064a\u06d2' },
+  { col: [120, 210, 140], set: '\u0905\u0906\u0907\u0909\u090f\u0915\u0916\u0917\u091a\u091c\u091f\u0921\u0924\u0926\u0928\u092a\u092c\u092e\u092f\u0930\u0932\u0935\u0938\u0939' },
+  { col: [90, 145, 255],  set: '\u0410\u0411\u0412\u0413\u0414\u0416\u0417\u0418\u041b\u041f\u0424\u0426\u0427\u0428\u0429\u042d\u042e\u042f' },
+  { col: [165, 130, 255], set: '\u0391\u0392\u0393\u0394\u0398\u039b\u039e\u03a0\u03a3\u03a6\u03a8\u03a9' },
+  { col: [225, 230, 245], set: '\u77e5\u8bc6\u5149\u5fc3\u4eba\u5929\u6c34\u98ce\u96e8\u5b66\u95ee\u5b57\u68a6\u8a00\u6708\u7a7a\u60f3' }
 ];
-const IDLE = [170, 180, 200];
+const IDLE = [170, 180, 205];
 
-let W = 0, H = 0, DPR = 1;
-let circles = [];
+let W = 0, H = 0, DPR = 1, circles = [];
 const smokeB = document.createElement('canvas'), sbX = smokeB.getContext('2d');
 const smokeF = document.createElement('canvas'), sfX = smokeF.getContext('2d');
-const MW = 192; let MH = 108;
-let maskHi = new Float32Array(MW * MH), maskLo = new Float32Array(MW * MH), maskPrev = new Float32Array(MW * MH);
-const segC = document.createElement('canvas'), segX = segC.getContext('2d', { willReadFrequently: true });
-const silC = document.createElement('canvas'), silX = silC.getContext('2d');
-const glowC = document.createElement('canvas'), glowX = glowC.getContext('2d');
-let silImg, glowImg, hasMask = false;
+const glyphC = document.createElement('canvas'), glyphX = glyphC.getContext('2d', { willReadFrequently: true });
 
 /* wispy smoke textures (fractal noise), made once */
 function valueNoise(seed, n) {
@@ -80,8 +75,7 @@ function valueNoise(seed, n) {
   return (x, y) => {
     const xi = Math.floor(x) % n, yi = Math.floor(y) % n, xf = x - Math.floor(x), yf = y - Math.floor(y);
     const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf), r = n + 1;
-    const a = g[yi * r + xi], b = g[yi * r + xi + 1], c = g[(yi + 1) * r + xi], d = g[(yi + 1) * r + xi + 1];
-    return lerp(lerp(a, b, u), lerp(c, d, u), v);
+    return lerp(lerp(g[yi * r + xi], g[yi * r + xi + 1], u), lerp(g[(yi + 1) * r + xi], g[(yi + 1) * r + xi + 1], u), v);
   };
 }
 const TEX = [1, 2, 3, 4].map(seed => {
@@ -94,9 +88,8 @@ const TEX = [1, 2, 3, 4].map(seed => {
     const dx = (i - s / 2) / (s / 2), dy = (j - s / 2) / (s / 2) * (seed % 2 ? 1.6 : 1);
     const fall = clamp(1 - Math.hypot(dx, dy), 0, 1);
     const w = clamp((f - 0.42) / 0.38, 0, 1);
-    const a = Math.pow(w, 1.6) * Math.pow(fall, 1.3);
     const k = (j * s + i) * 4;
-    img.data[k] = img.data[k + 1] = img.data[k + 2] = 255; img.data[k + 3] = a * 255;
+    img.data[k] = img.data[k + 1] = img.data[k + 2] = 255; img.data[k + 3] = Math.pow(w, 1.6) * Math.pow(fall, 1.3) * 255;
   }
   x.putImageData(img, 0, 0);
   return c;
@@ -115,34 +108,184 @@ function resize() {
   W = innerWidth; H = innerHeight;
   cv.width = W * DPR; cv.height = H * DPR; ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   for (const c of [smokeB, smokeF]) { c.width = Math.ceil(W / 2); c.height = Math.ceil(H / 2); }
-  MH = Math.max(60, Math.round(MW * H / W));
-  maskHi = new Float32Array(MW * MH); maskLo = new Float32Array(MW * MH); maskPrev = new Float32Array(MW * MH);
-  for (const c of [segC, silC, glowC]) { c.width = MW; c.height = MH; }
-  silImg = silX.createImageData(MW, MH); glowImg = glowX.createImageData(MW, MH);
-  const r = clamp(Math.min(W, H) * 0.06, 30, 64);
-  const pos = [[0.13, 0.3], [0.09, 0.6], [0.3, 0.13], [0.7, 0.13], [0.91, 0.6], [0.87, 0.3]];
+  const r = clamp(Math.min(W, H) * 0.065, 32, 70);
+  const pos = [[0.12, 0.3], [0.09, 0.62], [0.3, 0.14], [0.7, 0.14], [0.91, 0.62], [0.88, 0.3]];
   circles = CIRCLES.map((c, i) => ({ ...c, x: pos[i][0] * W, y: pos[i][1] * H, r, p: 0, cool: 0, wave: -1, ph: rand(0, 6) }));
   if (!smoke.length) smoke = Array.from({ length: 110 }, (_, i) => ({ front: i % 4 === 0 })).map(p => newPuff(p, true));
 }
 
-/* ---------- state ---------- */
-let tint = IDLE.slice(), tintT = IDLE.slice(), time = 0, letters = [], triggered = 0, glowPulse = 0;
-function trigger(c) {
-  tintT = c.col.slice(); c.cool = 2; c.p = 0; c.wave = 0; glowPulse = 1;
-  const set = [...c.set];
-  for (let n = 0; n < 26; n++) {
-    const z = Math.random();
-    letters.push({
-      ch: set[(Math.random() * set.length) | 0],
-      x: rand(0.12, 0.88) * W, y: rand(0.18, 0.82) * H,
-      z, size: lerp(22, 120, z * z), peak: lerp(0.95, 0.35, z),
-      blur: lerp(0, 5, z), delay: rand(0, 2.6), age: 0, life: rand(5.5, 8.5), col: c.col
+/* ---------- hands ---------- */
+let hands = null, handRes = [], camOk = false;
+const handState = [null, null];
+const TIPS = [4, 8, 12, 16, 20];
+async function startCam() {
+  try {
+    const st = await navigator.mediaDevices.getUserMedia({ video: { width: 960, height: 540, facingMode: 'user' }, audio: false });
+    video.srcObject = st; await video.play(); camOk = true;
+  } catch (e) { hud('Camera not available. Move the mouse through the smoke and rest it on a circle.'); return; }
+  if (typeof Hands === 'undefined') { hud('Hand tracking could not load. Check the internet connection.'); return; }
+  hud('Loading hand tracking\u2026');
+  hands = new Hands({ locateFile: f => 'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/' + f });
+  hands.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.6, minTrackingConfidence: 0.55 });
+  hands.onResults(r => { handRes = r.multiHandLandmarks || []; });
+  try { if (hands.initialize) await hands.initialize(); } catch (e) { hud('Hand tracking failed to start.'); hands = null; return; }
+  hud('');
+  pump();
+}
+async function pump() {
+  if (video.readyState >= 2) { try { await hands.send({ image: video }); } catch (e) {} }
+  requestAnimationFrame(pump);
+}
+function toScreen(lm) {
+  const vw = video.videoWidth || 960, vh = video.videoHeight || 540, ar = W / H;
+  let sw = vw, sh = vw / ar; if (sh > vh) { sh = vh; sw = vh * ar; }
+  const sx = (vw - sw) / 2, sy = (vh - sh) / 2;
+  return [((1 - lm.x) * vw - sx) / sw * W, (lm.y * vh - sy) / sh * H];
+}
+function processHands(dt) {
+  for (let i = 0; i < 2; i++) {
+    const lm = handRes[i];
+    if (!lm) { if (handState[i]) { handState[i].gone += dt; if (handState[i].gone > 0.4) handState[i] = null; } continue; }
+    const pts = lm.map(toScreen);
+    let px = 0, py = 0; for (const k of [0, 5, 9, 13, 17]) { px += pts[k][0]; py += pts[k][1]; }
+    px /= 5; py /= 5;
+    let h = handState[i];
+    if (!h) h = handState[i] = { x: px, y: py, vx: 0, vy: 0, tips: TIPS.map(k => ({ x: pts[k][0], y: pts[k][1], trail: [] })), gone: 0, size: 60 };
+    h.gone = 0;
+    const k = 1 - Math.pow(0.0005, dt);
+    const nx = lerp(h.x, px, k), ny = lerp(h.y, py, k);
+    h.vx = lerp(h.vx, (nx - h.x) / Math.max(dt, 0.001), 0.3); h.vy = lerp(h.vy, (ny - h.y) / Math.max(dt, 0.001), 0.3);
+    h.x = nx; h.y = ny;
+    h.size = lerp(h.size, clamp(Math.hypot(pts[0][0] - pts[9][0], pts[0][1] - pts[9][1]), 30, 200), 0.2);
+    TIPS.forEach((t, j) => {
+      const tp = h.tips[j];
+      tp.x = lerp(tp.x, pts[t][0], k); tp.y = lerp(tp.y, pts[t][1], k);
+      tp.trail.push([tp.x, tp.y]); if (tp.trail.length > 14) tp.trail.shift();
     });
   }
-  if (letters.length > 140) letters.splice(0, letters.length - 140);
+}
+
+/* ---------- mouse acts as a hand ---------- */
+const ptr = { x: -9999, y: -9999, px: -9999, py: -9999, on: false, vx: 0, vy: 0, trail: [] };
+cv.addEventListener('pointermove', e => { ptr.x = e.clientX; ptr.y = e.clientY; ptr.on = true; });
+cv.addEventListener('pointerdown', e => { ptr.x = e.clientX; ptr.y = e.clientY; ptr.on = true; });
+cv.addEventListener('pointerleave', () => { ptr.on = false; });
+function activeHands() {
+  const list = [];
+  for (const h of handState) if (h && h.gone === 0) list.push({ x: h.x, y: h.y, vx: h.vx, vy: h.vy, r: h.size * 1.6 });
+  if (ptr.on) list.push({ x: ptr.x, y: ptr.y, vx: ptr.vx, vy: ptr.vy, r: 90 });
+  return list;
+}
+
+/* ---------- letters made of light ---------- */
+let motes = [];
+function glyphPoints(ch, size) {
+  const s = Math.ceil(size * 1.6);
+  glyphC.width = glyphC.height = s;
+  glyphX.clearRect(0, 0, s, s);
+  glyphX.fillStyle = '#fff'; glyphX.textAlign = 'center'; glyphX.textBaseline = 'middle';
+  glyphX.font = `400 ${size}px ${SERIF}`;
+  glyphX.fillText(ch, s / 2, s / 2);
+  const d = glyphX.getImageData(0, 0, s, s).data, pts = [], step = Math.max(2, Math.round(size / 42));
+  for (let y = 0; y < s; y += step) for (let x = 0; x < s; x += step) if (d[(y * s + x) * 4 + 3] > 140) pts.push([x - s / 2, y - s / 2]);
+  return pts;
+}
+function spawnLetters(c) {
+  const set = [...c.set], n = 5 + ((Math.random() * 3) | 0);
+  const used = new Set();
+  for (let i = 0; i < n; i++) {
+    let ch; do { ch = set[(Math.random() * set.length) | 0]; } while (used.has(ch) && used.size < set.length); used.add(ch);
+    const size = rand(110, 170);
+    const ang = (i / n) * Math.PI * 2 + rand(-0.3, 0.3), rad = rand(0.12, 0.3);
+    const cx = W / 2 + Math.cos(ang) * W * rad, cy = H * 0.5 + Math.sin(ang) * H * rad * 0.9;
+    const delay = i * 0.18 + rand(0, 0.15);
+    for (const [ox, oy] of glyphPoints(ch, size)) {
+      motes.push({ sx: c.x + rand(-c.r, c.r), sy: c.y + rand(-c.r, c.r), tx: cx + ox, ty: cy + oy, x: c.x, y: c.y,
+        age: -delay - rand(0, 0.35), vx: 0, vy: 0, ph: rand(0, 6.28), col: c.col, sz: rand(1.2, 2.4) });
+    }
+  }
+  if (motes.length > 9000) motes.splice(0, motes.length - 9000);
+}
+const GATHER = 1.5, HOLD = 2.6, FADE = 2.8;
+function updateMotes(dt, hs) {
+  for (const m of motes) {
+    m.age += dt;
+    if (m.age < 0) continue;
+    if (m.age < GATHER) {
+      const t = easeOut(m.age / GATHER), bend = Math.sin(t * Math.PI) * 60;
+      m.x = lerp(m.sx, m.tx, t) + Math.cos(m.ph) * bend; m.y = lerp(m.sy, m.ty, t) + Math.sin(m.ph) * bend;
+    } else if (m.age < GATHER + HOLD) {
+      m.x = m.tx + Math.sin(time * 2 + m.ph) * 0.8; m.y = m.ty + Math.cos(time * 1.7 + m.ph) * 0.8;
+      for (const h of hs) {
+        const dx = m.x - h.x, dy = m.y - h.y, d = Math.hypot(dx, dy);
+        if (d < h.r) { m.age = GATHER + HOLD; m.vx = dx / (d || 1) * 120 + h.vx * 0.3; m.vy = dy / (d || 1) * 120 + h.vy * 0.3; }
+      }
+    } else {
+      m.vx += (Math.sin(m.y * 0.01 + time + m.ph) * 30 - m.vx * 0.5) * dt;
+      m.vy += (-35 - m.vy * 0.5) * dt;
+      m.x += m.vx * dt; m.y += m.vy * dt;
+    }
+  }
+  motes = motes.filter(m => m.age < GATHER + HOLD + FADE);
+}
+function drawMotes() {
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for (const m of motes) {
+    if (m.age < 0) continue;
+    let a;
+    if (m.age < GATHER) a = 0.25 + 0.6 * (m.age / GATHER);
+    else if (m.age < GATHER + HOLD) a = 0.85 + Math.sin(time * 3 + m.ph) * 0.1;
+    else a = 0.85 * (1 - (m.age - GATHER - HOLD) / FADE);
+    ctx.fillStyle = rgba(mix([255, 255, 255], m.col, 0.35), a * 0.8);
+    ctx.fillRect(m.x - m.sz / 2, m.y - m.sz / 2, m.sz, m.sz);
+  }
+  ctx.restore();
+}
+
+/* ---------- lightning ---------- */
+let bolts = [], nextBolt = 2, flash = 0;
+function makeBolt() {
+  const x0 = rand(0.15, 0.85) * W, y1 = rand(0.45, 0.95) * H;
+  const main = [[x0, -10]];
+  let x = x0, y = -10;
+  while (y < y1) { y += rand(H * 0.025, H * 0.06); x += rand(-W * 0.025, W * 0.025); main.push([x, Math.min(y, y1)]); }
+  const branches = [];
+  for (let b = 0; b < 3; b++) {
+    const st = main[(rand(2, main.length - 2)) | 0]; if (!st) continue;
+    const br = [st.slice()]; let bx = st[0], by = st[1]; const dir = Math.random() < 0.5 ? -1 : 1;
+    for (let k = 0; k < 6; k++) { bx += dir * rand(W * 0.008, W * 0.025); by += rand(H * 0.015, H * 0.04); br.push([bx, by]); }
+    branches.push(br);
+  }
+  bolts.push({ main, branches, age: 0 });
+  flash = Math.max(flash, 0.55);
+}
+function drawBolts(dt) {
+  for (const b of bolts) {
+    b.age += dt;
+    const flick = b.age < 0.08 ? 1 : b.age < 0.14 ? 0.25 : b.age < 0.22 ? 0.85 : Math.max(0, 1 - (b.age - 0.22) / 0.35);
+    if (flick <= 0) continue;
+    const c = mix([235, 240, 255], tint, 0.25);
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    for (const [w, a] of [[14, 0.08], [6, 0.22], [2, 0.95]]) {
+      ctx.strokeStyle = rgba(c, a * flick); ctx.lineWidth = w;
+      ctx.beginPath(); b.main.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke();
+      ctx.lineWidth = w * 0.5;
+      for (const br of b.branches) { ctx.beginPath(); br.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke(); }
+    }
+    ctx.restore();
+  }
+  bolts = bolts.filter(b => b.age < 0.6);
+}
+
+/* ---------- state ---------- */
+let tint = IDLE.slice(), tintT = IDLE.slice(), time = 0, triggered = 0, bloom = 0, bloomCol = IDLE, bloomX = 0, bloomY = 0, holdGlow = 0, holdCol = IDLE;
+function trigger(c) {
+  tintT = c.col.slice(); c.cool = 3.2; c.p = 0; c.wave = 0;
+  bloom = 1; bloomCol = c.col; bloomX = c.x; bloomY = c.y;
+  spawnLetters(c);
   for (const p of smoke) {
     const dx = p.x - c.x, dy = p.y - c.y, dist = Math.hypot(dx, dy) || 1;
-    if (dist < W * 0.4) { const k = (1 - dist / (W * 0.4)) * 120; p.vx += dx / dist * k; p.vy += dy / dist * k; }
+    if (dist < W * 0.45) { const k = (1 - dist / (W * 0.45)) * 140; p.vx += dx / dist * k; p.vy += dy / dist * k; }
   }
   triggered++;
   if (triggered === 1) prompt('');
@@ -155,175 +298,110 @@ function prompt(t) {
 }
 function hud(t) { hudEl.textContent = t; }
 
-/* ---------- camera + body segmentation ---------- */
-let seg = null;
-async function startCam() {
-  try {
-    const st = await navigator.mediaDevices.getUserMedia({ video: { width: 960, height: 540, facingMode: 'user' }, audio: false });
-    video.srcObject = st; await video.play();
-  } catch (e) { hud('Camera not available. Move the mouse through the smoke and rest it on a circle.'); return; }
-  if (typeof SelfieSegmentation === 'undefined') { hud('Body tracking could not load. Check the internet connection.'); return; }
-  hud('Loading\u2026');
-  seg = new SelfieSegmentation({ locateFile: f => 'https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/' + f });
-  seg.setOptions({ modelSelection: 1, selfieMode: false });
-  seg.onResults(onSeg);
-  try { if (seg.initialize) await seg.initialize(); } catch (e) { hud('Body tracking failed to start.'); seg = null; return; }
-  hud('');
-  pump();
-}
-async function pump() {
-  if (video.readyState >= 2) { try { await seg.send({ image: video }); } catch (e) {} }
-  requestAnimationFrame(pump);
-}
-function onSeg(r) {
-  const m = r.segmentationMask; if (!m) return;
-  const vw = video.videoWidth || m.width, vh = video.videoHeight || m.height, ar = MW / MH;
-  let sw = vw, sh = vw / ar; if (sh > vh) { sh = vh; sw = vh * ar; }
-  segX.clearRect(0, 0, MW, MH);
-  segX.save(); segX.translate(MW, 0); segX.scale(-1, 1);
-  segX.drawImage(m, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, MW, MH);
-  segX.restore();
-  const px = segX.getImageData(0, 0, MW, MH).data;
-  for (let k = 0; k < MW * MH; k++) {
-    const raw = Math.min(px[k * 4], px[k * 4 + 3]) / 255;
-    maskHi[k] = lerp(maskHi[k], raw, 0.55);
-  }
-  hasMask = true;
-}
-function maskAt(x, y) {
-  if (!hasMask) return 0;
-  return maskHi[clamp((y / H * MH) | 0, 0, MH - 1) * MW + clamp((x / W * MW) | 0, 0, MW - 1)];
-}
-function motionAt(x, y) {
-  if (!hasMask) return 0;
-  const k = clamp((y / H * MH) | 0, 0, MH - 1) * MW + clamp((x / W * MW) | 0, 0, MW - 1);
-  return Math.abs(maskHi[k] - maskPrev[k]);
-}
-
-/* ---------- mouse acts as a hand ---------- */
-const ptr = { x: -9999, y: -9999, px: -9999, py: -9999, on: false, vx: 0, vy: 0 };
-cv.addEventListener('pointermove', e => { ptr.x = e.clientX; ptr.y = e.clientY; ptr.on = true; });
-cv.addEventListener('pointerdown', e => { ptr.x = e.clientX; ptr.y = e.clientY; ptr.on = true; });
-cv.addEventListener('pointerleave', () => { ptr.on = false; });
-
 /* ---------- update ---------- */
 function update(dt) {
   if (ptr.px > -9000) { ptr.vx = lerp(ptr.vx, (ptr.x - ptr.px) / Math.max(dt, 0.001), 0.3); ptr.vy = lerp(ptr.vy, (ptr.y - ptr.py) / Math.max(dt, 0.001), 0.3); }
   ptr.px = ptr.x; ptr.py = ptr.y;
+  if (ptr.on) { ptr.trail.push([ptr.x, ptr.y]); if (ptr.trail.length > 14) ptr.trail.shift(); } else ptr.trail = [];
+  if (hands) processHands(dt);
+  const hs = activeHands();
 
   for (const p of smoke) {
     p.t += dt;
     const fx = Math.sin(p.y * 0.003 + time * 0.12) * 14 + Math.sin(p.x * 0.0017 - time * 0.07) * 8;
     const fy = -10 + Math.cos(p.x * 0.0025 + time * 0.1) * 9;
     p.vx = lerp(p.vx, fx, dt * 0.35); p.vy = lerp(p.vy, fy, dt * 0.35);
-    if (hasMask) {
-      const e = 26, m = maskAt(p.x, p.y);
-      const gx = maskAt(p.x + e, p.y) - maskAt(p.x - e, p.y), gy = maskAt(p.x, p.y + e) - maskAt(p.x, p.y - e);
-      const mo = Math.max(motionAt(p.x, p.y), motionAt(p.x + e, p.y), motionAt(p.x - e, p.y));
-      p.vx -= gx * (40 + mo * 2600) * dt; p.vy -= gy * (40 + mo * 2600) * dt;
-      if (m > 0.5) p.a = Math.max(0.2, p.a - dt * 0.05);
+    for (const h of hs) {
+      const dx = p.x - h.x, dy = p.y - h.y, dist = Math.hypot(dx, dy), R = 260;
+      if (dist < R) {
+        const k = (1 - dist / R);
+        p.vx += (h.vx * 1.6 + dx / (dist || 1) * 60) * k * dt; p.vy += (h.vy * 1.6 + dy / (dist || 1) * 60) * k * dt;
+      }
     }
-    if (ptr.on) {
-      const dx = p.x - ptr.x, dy = p.y - ptr.y, dist = Math.hypot(dx, dy), R = 220;
-      if (dist < R) { const k = (1 - dist / R) * dt * 2.2; p.vx += ptr.vx * k; p.vy += ptr.vy * k; }
-    }
-    p.vx = clamp(p.vx, -260, 260); p.vy = clamp(p.vy, -260, 260);
+    p.vx = clamp(p.vx, -300, 300); p.vy = clamp(p.vy, -300, 300);
     p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt; p.s += dt * 6;
     if (p.t > p.life || p.y < -p.s * 0.6 || p.x < -p.s * 0.7 || p.x > W + p.s * 0.7) newPuff(p, false);
   }
 
-  for (const L of letters) {
-    L.age += dt;
-    if (L.age < L.delay) continue;
-    const fx = Math.sin(L.y * 0.003 + time * 0.12) * 6, fy = -7 - L.z * 4;
-    L.x += fx * dt; L.y += fy * dt;
-    if (hasMask && maskAt(L.x, L.y) > 0.5) {
-      const e = 20, gx = maskAt(L.x + e, L.y) - maskAt(L.x - e, L.y), gy = maskAt(L.x, L.y + e) - maskAt(L.x, L.y - e);
-      L.x -= gx * 60 * dt; L.y -= gy * 60 * dt;
-    }
-  }
-  letters = letters.filter(L => L.age < L.delay + L.life);
-
+  holdGlow = 0;
   for (const c of circles) {
     c.cool = Math.max(0, c.cool - dt);
-    if (c.wave >= 0) { c.wave += dt; if (c.wave > 1.6) c.wave = -1; }
-    let over = 0;
-    if (hasMask) {
-      let s = 0, n = 0;
-      for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) { if (a * a + b * b > 5) continue; s += maskAt(c.x + a / 2 * c.r * 0.8, c.y + b / 2 * c.r * 0.8); n++; }
-      over = s / n;
-    }
-    if (ptr.on && Math.hypot(ptr.x - c.x, ptr.y - c.y) < c.r * 1.1) over = 1;
-    c.over = over;
-    if (c.cool <= 0 && over > 0.3) c.p = Math.min(1, c.p + dt * 1.6); else c.p = Math.max(0, c.p - dt * 1.5);
+    if (c.wave >= 0) { c.wave += dt; if (c.wave > 1.8) c.wave = -1; }
+    let over = false;
+    for (const h of hs) if (Math.hypot(h.x - c.x, h.y - c.y) < c.r * 1.25) over = true;
+    if (!over) for (const h of handState) if (h && h.gone === 0) for (const tp of h.tips) if (Math.hypot(tp.x - c.x, tp.y - c.y) < c.r) over = true;
+    if (c.cool <= 0 && over) c.p = Math.min(1, c.p + dt * 1.3); else c.p = Math.max(0, c.p - dt * 1.5);
+    if (c.p > holdGlow) { holdGlow = c.p; holdCol = c.col; }
     if (c.p >= 1) trigger(c);
   }
-  maskPrev.set(maskHi);
+  updateMotes(dt, hs);
+
+  nextBolt -= dt;
+  if (nextBolt <= 0) { makeBolt(); nextBolt = rand(2, 3.2); }
 }
 
 /* ---------- draw ---------- */
 function drawBackground() {
   ctx.fillStyle = '#030304'; ctx.fillRect(0, 0, W, H);
-  const g = ctx.createRadialGradient(W / 2, -H * 0.1, 0, W / 2, -H * 0.1, Math.max(W, H) * 1.0);
+  const g = ctx.createRadialGradient(W / 2, -H * 0.1, 0, W / 2, -H * 0.1, Math.max(W, H));
   g.addColorStop(0, rgba(tint, 0.5)); g.addColorStop(0.6, rgba(tint, 0.14)); g.addColorStop(1, rgba(tint, 0));
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
 }
 function drawSmoke(layerC, layerX, front, alpha) {
   const w = layerC.width, h = layerC.height;
-  layerX.globalCompositeOperation = 'source-over';
-  layerX.clearRect(0, 0, w, h);
+  layerX.globalCompositeOperation = 'source-over'; layerX.clearRect(0, 0, w, h);
   for (const p of smoke) {
     if (p.front !== front) continue;
-    const env = ease(clamp(p.t / 3, 0, 1)) * ease(clamp((p.life - p.t) / 4, 0, 1));
-    layerX.globalAlpha = p.a * env;
+    layerX.globalAlpha = p.a * ease(clamp(p.t / 3, 0, 1)) * ease(clamp((p.life - p.t) / 4, 0, 1));
     layerX.save(); layerX.translate(p.x / 2, p.y / 2); layerX.rotate(p.rot);
     const s = p.s / 2; layerX.drawImage(TEX[p.tex], -s / 2, -s / 2, s, s);
     layerX.restore();
   }
-  layerX.globalAlpha = 1;
-  layerX.globalCompositeOperation = 'source-atop';
+  layerX.globalAlpha = 1; layerX.globalCompositeOperation = 'source-atop';
   layerX.fillStyle = rgba(mix([240, 240, 244], tint, 0.55), 0.9); layerX.fillRect(0, 0, w, h);
-  ctx.save(); ctx.globalAlpha = alpha; ctx.imageSmoothingEnabled = true;
+  ctx.save(); ctx.globalAlpha = Math.min(1, alpha * (1 + flash * 1.4)); ctx.imageSmoothingEnabled = true;
   ctx.drawImage(layerC, 0, 0, W, H); ctx.restore();
 }
-function drawSilhouette() {
-  if (!hasMask) return;
-  const sp = silImg.data, gp = glowImg.data, gc = mix([255, 255, 255], tint, 0.7);
-  for (let k = 0; k < MW * MH; k++) {
-    const m = maskHi[k], a = m < 0.4 ? 0 : m > 0.6 ? 1 : (m - 0.4) / 0.2;
-    sp[k * 4] = 2; sp[k * 4 + 1] = 2; sp[k * 4 + 2] = 3; sp[k * 4 + 3] = a * 250;
-    gp[k * 4] = gc[0]; gp[k * 4 + 1] = gc[1]; gp[k * 4 + 2] = gc[2]; gp[k * 4 + 3] = a * 255;
+function drawGlow() {
+  if (holdGlow > 0.01) { ctx.fillStyle = rgba(holdCol, holdGlow * 0.16); ctx.fillRect(0, 0, W, H); }
+  if (bloom > 0.01) {
+    const g = ctx.createRadialGradient(bloomX, bloomY, 0, bloomX, bloomY, Math.max(W, H) * 1.2);
+    g.addColorStop(0, rgba(bloomCol, 0.75 * bloom)); g.addColorStop(0.5, rgba(bloomCol, 0.4 * bloom)); g.addColorStop(1, rgba(bloomCol, 0.18 * bloom));
+    ctx.save(); ctx.globalCompositeOperation = 'screen'; ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); ctx.restore();
   }
-  silX.putImageData(silImg, 0, 0); glowX.putImageData(glowImg, 0, 0);
-  ctx.save(); ctx.imageSmoothingEnabled = true;
-  ctx.globalAlpha = 0.35 + glowPulse * 0.4; ctx.filter = 'blur(22px)'; ctx.drawImage(glowC, 0, 0, W, H);
-  ctx.globalAlpha = 1; ctx.filter = 'blur(1.5px)'; ctx.drawImage(silC, 0, 0, W, H);
-  ctx.restore();
+  if (flash > 0.01) { ctx.fillStyle = rgba(mix([220, 228, 255], tint, 0.3), flash * 0.22); ctx.fillRect(0, 0, W, H); }
 }
-function drawLetters() {
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  for (const L of letters) {
-    const t = L.age - L.delay; if (t < 0) continue;
-    const inn = ease(clamp(t / 1.6, 0, 1)), out = ease(clamp((L.life - t) / 2.2, 0, 1));
-    const a = L.peak * inn * out;
-    if (a < 0.01) continue;
-    const blur = L.blur + (1 - inn) * 10 + (1 - out) * 8;
-    ctx.save();
-    ctx.globalAlpha = a;
-    ctx.filter = blur > 0.3 ? `blur(${blur.toFixed(1)}px)` : 'none';
-    ctx.font = `300 ${L.size}px ${SERIF}`;
-    ctx.fillStyle = rgba(mix([250, 250, 248], L.col, 0.25), 1);
-    ctx.fillText(L.ch, L.x, L.y);
-    ctx.restore();
+function drawHands() {
+  const list = [];
+  for (const h of handState) if (h) list.push({ x: h.x, y: h.y, size: h.size, tips: h.tips, a: h.gone ? 1 - h.gone / 0.4 : 1 });
+  if (ptr.on && !handState[0] && !handState[1]) list.push({ x: ptr.x, y: ptr.y, size: 55, tips: [{ x: ptr.x, y: ptr.y, trail: ptr.trail }], a: 1 });
+  const c = mix([255, 255, 255], tint, 0.35);
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for (const h of list) {
+    const R = h.size * 1.4;
+    const g = ctx.createRadialGradient(h.x, h.y, 0, h.x, h.y, R);
+    g.addColorStop(0, rgba(c, 0.35 * h.a)); g.addColorStop(0.4, rgba(c, 0.1 * h.a)); g.addColorStop(1, rgba(c, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(h.x, h.y, R, 0, 7); ctx.fill();
+    for (const tp of h.tips) {
+      const tr = tp.trail;
+      for (let i = 1; i < tr.length; i++) {
+        const k = i / tr.length;
+        ctx.strokeStyle = rgba(c, 0.5 * k * h.a); ctx.lineWidth = 3 * k; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(tr[i - 1][0], tr[i - 1][1]); ctx.lineTo(tr[i][0], tr[i][1]); ctx.stroke();
+      }
+      const gg = ctx.createRadialGradient(tp.x, tp.y, 0, tp.x, tp.y, 16);
+      gg.addColorStop(0, rgba([255, 255, 255], 0.95 * h.a)); gg.addColorStop(0.3, rgba(c, 0.5 * h.a)); gg.addColorStop(1, rgba(c, 0));
+      ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(tp.x, tp.y, 16, 0, 7); ctx.fill();
+    }
   }
+  ctx.restore();
 }
 function drawCircles() {
   for (const c of circles) {
-    const breathe = 1 + Math.sin(time * 1.1 + c.ph) * 0.03;
-    const R = c.r * breathe * (1 + c.p * 0.14);
-    const g = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, R * 1.9);
-    g.addColorStop(0, rgba(c.col, 0.55 + c.p * 0.35)); g.addColorStop(0.45, rgba(c.col, 0.18 + c.p * 0.2)); g.addColorStop(1, rgba(c.col, 0));
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(c.x, c.y, R * 1.9, 0, 7); ctx.fill();
+    const R = c.r * (1 + Math.sin(time * 1.1 + c.ph) * 0.03) * (1 + c.p * 0.15);
+    const g = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, R * 2);
+    g.addColorStop(0, rgba(c.col, 0.55 + c.p * 0.4)); g.addColorStop(0.45, rgba(c.col, 0.18 + c.p * 0.25)); g.addColorStop(1, rgba(c.col, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(c.x, c.y, R * 2, 0, 7); ctx.fill();
     ctx.strokeStyle = rgba(c.col, 0.75); ctx.lineWidth = 1;
     ctx.beginPath(); ctx.arc(c.x, c.y, R, 0, 7); ctx.stroke();
     if (c.p > 0) {
@@ -331,15 +409,15 @@ function drawCircles() {
       ctx.beginPath(); ctx.arc(c.x, c.y, R + 8, -Math.PI / 2, -Math.PI / 2 + c.p * Math.PI * 2); ctx.stroke();
     }
     if (c.wave >= 0) {
-      const k = c.wave / 1.6, rr = R + k * Math.max(W, H) * 0.5;
-      ctx.strokeStyle = rgba(c.col, (1 - k) * 0.5); ctx.lineWidth = 1.2;
+      const k = c.wave / 1.8, rr = R + easeOut(k) * Math.max(W, H) * 0.8;
+      ctx.strokeStyle = rgba(c.col, (1 - k) * 0.6); ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.arc(c.x, c.y, rr, 0, 7); ctx.stroke();
     }
   }
 }
 function drawVignette() {
   const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.75);
-  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.55)');
+  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.5)');
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
 }
 
@@ -347,14 +425,16 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now; time += dt;
   for (let k = 0; k < 3; k++) tint[k] = lerp(tint[k], tintT[k], 1 - Math.pow(0.25, dt));
-  glowPulse *= Math.pow(0.3, dt);
+  bloom *= Math.pow(0.35, dt); flash *= Math.pow(0.004, dt);
   update(dt);
   drawBackground();
   drawSmoke(smokeB, sbX, false, 1);
-  drawSilhouette();
-  drawLetters();
-  drawSmoke(smokeF, sfX, true, 0.55);
+  drawBolts(dt);
+  drawMotes();
+  drawSmoke(smokeF, sfX, true, 0.5);
+  drawGlow();
   drawCircles();
+  drawHands();
   drawVignette();
   requestAnimationFrame(frame);
 }
@@ -366,7 +446,7 @@ const startEl = document.getElementById('start'), msgEl = document.getElementByI
 function hideStart() { startEl.style.opacity = 0; setTimeout(() => startEl.style.display = 'none', 1000); }
 document.getElementById('go').addEventListener('click', () => {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { msgEl.textContent = 'This browser can\u2019t use the camera here. Open the page in Chrome.'; return; }
-  hideStart(); prompt('Reach into a circle'); startCam();
+  hideStart(); prompt('Raise your hands and reach into a circle'); startCam();
 });
 document.getElementById('mouse').addEventListener('click', () => { hideStart(); prompt('Move through the smoke and rest on a circle'); });
 }
