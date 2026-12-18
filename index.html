@@ -41,7 +41,7 @@ button:focus-visible{outline:2px solid #f2f2f0;outline-offset:3px}
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
 <script>
 {
-const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const cv = document.getElementById('c'), ctx = cv.getContext('2d', { alpha: false, desynchronized: true });
 const video = document.getElementById('cam'), hudEl = document.getElementById('hud');
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, k) => a + (b - a) * k;
@@ -130,7 +130,7 @@ function resize() {
   vigC.width = Math.ceil(W / 2); vigC.height = Math.ceil(H / 2);
   const vg = vigX.createRadialGradient(vigC.width / 2, vigC.height / 2, Math.min(vigC.width, vigC.height) * 0.3, vigC.width / 2, vigC.height / 2, Math.max(vigC.width, vigC.height) * 0.72);
   vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.6)'); vigX.clearRect(0, 0, vigC.width, vigC.height); vigX.fillStyle = vg; vigX.fillRect(0, 0, vigC.width, vigC.height);
-  RING = clamp(S * 0.068, 24, 84);
+  RING = clamp(S * 0.078, 26, 96);
   frameNo = 0;
   decor = [0.08, 0.2, 0.8, 0.92].map(x => makeDecor(x * W));
   if (active) { const li = active.li; active = null; lowerThread(li); }
@@ -586,12 +586,17 @@ function update(dt) {
       if (gp && gp.grip) grabbers.push({ id: 'g', x: gp.palm[0], y: gp.palm[1], tips: [] });
       if (a.state === 'hang' && !a.grab) {
         for (const G of grabbers) {
-          const near = Math.hypot(G.x - r.x, G.y - r.y) < RING * 1.4 || G.tips.some(q => Math.hypot(q[0] - r.x, q[1] - r.y) < RING * 1.1);
+          const near = Math.hypot(G.x - r.x, G.y - r.y) < RING * 1.7 || G.tips.some(q => Math.hypot(q[0] - r.x, q[1] - r.y) < RING * 1.3);
           if (near) { a.grab = G.id; a.off = [r.x - G.x, r.y - G.y]; a.tension = 0; tone(LANGS[a.li].note * 2, 0.6, 0.04, 'triangle'); if (G.id !== 'g') startStretch(LANGS[a.li].note); break; }
         }
       }
-      const G = a.grab ? grabbers.find(q => q.id === a.grab) : null;
-      if (a.grab && !G) { a.lost = (a.lost || 0) + dt; if (a.lost > 0.35) { a.grab = null; a.lost = 0; } } else a.lost = 0;
+      let G = a.grab ? grabbers.find(q => q.id === a.grab) : null;
+      if (a.grab && !G && a.grab[0] === 'h') {
+        let best = null, bd = Math.max(RING * 6, S * 0.5);
+        for (const q of grabbers) if (q.id[0] === 'h' && a.hand) { const d = Math.hypot(q.x - a.hand[0], q.y - a.hand[1]); if (d < bd) { bd = d; best = q; } }
+        if (best) { a.grab = best.id; G = best; }
+      }
+      if (a.grab && !G) { a.lost = (a.lost || 0) + dt; if (a.lost > 0.7) { a.grab = null; a.lost = 0; } } else a.lost = 0;
       for (const n of ns.slice(1)) {
         const vx = (n.x - n.px) * damp, vy = (n.y - n.py) * damp; n.px = n.x; n.py = n.y;
         n.x += vx + Math.sin(time * 0.6 + n.y * 0.01) * 0.02; n.y += vy + g * dt * dt;
@@ -605,7 +610,9 @@ function update(dt) {
         const eff = MAXP * Math.tanh(d / (MAXP * 1.5));
         const tx = bx + dx / d * eff * 0.55, ty = by + dy / d * eff * (dy > 0 ? 1 : 0.35);
         a.tension = clamp(eff / MAXP, 0, 1); a.hand = [hx, hy];
-        if (Math.hypot(hx - r.x, hy - r.y) > RING * 6.5) { a.grab = null; tone(LANGS[a.li].note / 2, 0.5, 0.035, 'sine'); }
+        const far = Math.hypot(hx - r.x, hy - r.y) > Math.max(RING * 7, S * 0.55);
+        a.farT = far ? (a.farT || 0) + dt : 0;
+        if (a.farT > 0.3) { a.grab = null; a.farT = 0; tone(LANGS[a.li].note / 2, 0.5, 0.035, 'sine'); }
         else {
           const ox = r.x, oy = r.y;
           r.x = lerp(r.x, tx, 1 - Math.pow(0.004, dt)); r.y = lerp(r.y, ty, 1 - Math.pow(0.004, dt)); r.px = ox; r.py = oy;
@@ -729,61 +736,118 @@ function drawBolts(dt) {
   }
   bolts = bolts.filter(b => b.age < 0.55);
 }
-function drawDecor() {
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  for (const d of decor) {
-    ctx.font = `500 ${d.size}px ${FONT}`; ctx.fillStyle = 'rgba(225,228,236,.17)';
-    for (let i = 1; i < d.nodes.length; i++) ctx.fillText(d.nodes[i].ch, d.nodes[i].x, d.nodes[i].y);
+function drawStrand(nodes, o) {
+  const n = nodes.length, gap = o.size * 0.55, col = o.col, ten = o.tension || 0;
+  const pts = [{ x: o.ax, y: -10, r: 0, ch: '' }];
+  for (let i = 1; i < n; i++) pts.push({ x: nodes[i].x, y: nodes[i].y - o.lift, r: nodes[i].ch === '\u00b7' ? o.size * 0.16 : gap, ch: nodes[i].ch, glow: nodes[i].glow || 0 });
+  if (o.end) pts.push({ x: o.end[0], y: o.end[1], r: 0, ch: '' });
+  const lc = mix([235, 237, 243], col, Math.min(1, ten * 1.2));
+  ctx.save(); ctx.lineCap = 'round';
+  const passes = [[S * 0.006 * (1 + ten), 0.05 + ten * 0.12], [Math.max(0.7, S * 0.0016) * (1 + ten * 0.6), 0.3 + ten * 0.55]];
+  for (const [w, al] of passes) {
+    ctx.lineWidth = w;
+    for (let i = 1; i < pts.length; i++) {
+      const p = pts[i - 1], q = pts[i], dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy);
+      if (d <= p.r + q.r + 1) continue;
+      const ux = dx / d, uy = dy / d, depth = i / pts.length;
+      ctx.strokeStyle = rgba(lc, al * o.alpha * o.fade * (0.35 + 0.65 * depth));
+      ctx.beginPath(); ctx.moveTo(p.x + ux * p.r, p.y + uy * p.r); ctx.lineTo(q.x - ux * q.r, q.y - uy * q.r); ctx.stroke();
+    }
   }
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `500 ${o.size}px ${FONT}`;
+  for (let i = 1; i < n; i++) {
+    const p = pts[i], depth = Math.pow(i / (n - 1), 0.8), a = o.alpha * o.fade * (0.32 + 0.68 * depth);
+    if (p.ch === '\u00b7') {
+      const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, o.size * 0.22);
+      g.addColorStop(0, rgba(mix(WHITE, col, ten), a)); g.addColorStop(1, rgba(lc, 0));
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, o.size * 0.22, 0, 7); ctx.fill();
+      continue;
+    }
+    const prev = pts[i - 1], ang = Math.atan2(p.x - prev.x, p.y - prev.y), k = Math.max(p.glow, ten * 0.7);
+    ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(-ang * 0.3);
+    ctx.fillStyle = rgba(mix(WHITE, col, k * 0.85), a);
+    ctx.fillText(p.ch, 0, 0);
+    if (k > 0.05) { ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = rgba(col, 0.3 * k * a); ctx.scale(1.07, 1.07); ctx.fillText(p.ch, 0, 0); }
+    ctx.restore();
+  }
+  if (o.pulse && ten > 0.05) {
+    const f = (time * 1.6) % 1, idx = (1 - f) * (pts.length - 1), i0 = Math.floor(idx), fr = idx - i0, p0 = pts[i0], p1 = pts[Math.min(pts.length - 1, i0 + 1)];
+    const x = lerp(p0.x, p1.x, fr), y = lerp(p0.y, p1.y, fr), R = o.size * 0.5;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, R);
+    g.addColorStop(0, rgba(mix(WHITE, col, 0.4), 0.85 * ten)); g.addColorStop(1, rgba(col, 0));
+    ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, R, 0, 7); ctx.fill();
+  }
+  ctx.restore();
+}
+function drawDecor() {
+  for (const d of decor) drawStrand(d.nodes, { ax: d.x, size: d.size, col: WHITE, alpha: 0.32, lift: 0, fade: 1 });
+}
+function drawRing(a) {
+  const L = LANGS[a.li], col = L.col, r = a.ring, ten = a.tension || 0, p = a.p;
+  const idle = a.state === 'hang' && !a.grab, breathe = 1 + Math.sin(time * 1.5) * 0.03 * (idle ? 1 : 0);
+  const R = RING * breathe, rx = R * (1 - ten * 0.1), ry = R * (1 + ten * 0.18);
+  const lw = Math.max(1.1, S * 0.0024) * (1 + ten * 0.8), rc = mix(WHITE, col, Math.max(p, a.grab ? 0.5 : 0));
+  const halo = ctx.createRadialGradient(r.x, r.y, R * 0.6, r.x, r.y, R * 2.8);
+  halo.addColorStop(0, rgba(rc, 0.07 + p * 0.3)); halo.addColorStop(1, rgba(col, 0));
+  ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(r.x, r.y, R * 2.8, 0, 7); ctx.fill();
+  if (p > 0.01) {
+    const fill = ctx.createRadialGradient(r.x, r.y - ry * 0.2, 0, r.x, r.y, R);
+    fill.addColorStop(0, rgba(mix(WHITE, col, 0.5), 0.5 * p)); fill.addColorStop(0.7, rgba(col, 0.18 * p)); fill.addColorStop(1, rgba(col, 0.05 * p));
+    ctx.fillStyle = fill; ctx.beginPath(); ctx.ellipse(r.x, r.y, rx * 0.8, ry * 0.8, 0, 0, 7); ctx.fill();
+  }
+  ctx.save(); ctx.lineCap = 'round';
+  ctx.strokeStyle = rgba(rc, 0.85); ctx.lineWidth = lw;
+  ctx.beginPath(); ctx.ellipse(r.x, r.y, rx, ry, 0, 0, 7); ctx.stroke();
+  ctx.strokeStyle = rgba(rc, 0.28); ctx.lineWidth = lw * 0.6;
+  ctx.beginPath(); ctx.ellipse(r.x, r.y, rx * 0.8, ry * 0.8, 0, 0, 7); ctx.stroke();
+  ctx.globalCompositeOperation = 'lighter';
+  const ga = (a.glint = (a.glint || 0) + 0.016 * (0.7 + ten * 5));
+  ctx.strokeStyle = rgba([255, 255, 255], 0.75); ctx.lineWidth = lw * 1.5;
+  ctx.beginPath(); ctx.ellipse(r.x, r.y, rx, ry, 0, ga, ga + 0.55); ctx.stroke();
+  ctx.strokeStyle = rgba([255, 255, 255], 0.3); ctx.lineWidth = lw;
+  ctx.beginPath(); ctx.ellipse(r.x, r.y, rx * 0.8, ry * 0.8, 0, ga + Math.PI, ga + Math.PI + 0.4); ctx.stroke();
+  if (p > 0.01) {
+    const pr = R + S * 0.016, a0 = -Math.PI / 2, a1 = a0 + p * Math.PI * 2;
+    ctx.strokeStyle = rgba(col, 0.95); ctx.lineWidth = Math.max(2, S * 0.0045);
+    ctx.beginPath(); ctx.ellipse(r.x, r.y, pr * (1 - ten * 0.1), pr * (1 + ten * 0.18), 0, a0, a1); ctx.stroke();
+    const hx = r.x + Math.cos(a1) * pr * (1 - ten * 0.1), hy = r.y + Math.sin(a1) * pr * (1 + ten * 0.18);
+    const hg = ctx.createRadialGradient(hx, hy, 0, hx, hy, S * 0.014);
+    hg.addColorStop(0, 'rgba(255,255,255,.95)'); hg.addColorStop(1, rgba(col, 0));
+    ctx.fillStyle = hg; ctx.beginPath(); ctx.arc(hx, hy, S * 0.014, 0, 7); ctx.fill();
+  }
+  const bead = ctx.createRadialGradient(r.x, r.y - ry, 0, r.x, r.y - ry, lw * 3);
+  bead.addColorStop(0, rgba(mix(WHITE, col, ten), 0.95)); bead.addColorStop(1, rgba(col, 0));
+  ctx.fillStyle = bead; ctx.beginPath(); ctx.arc(r.x, r.y - ry, lw * 3, 0, 7); ctx.fill();
+  ctx.restore();
+  return ry;
 }
 function drawActive() {
   const a = active; if (!a) return;
-  const L = LANGS[a.li], col = L.col, ns = a.nodes, r = a.ring;
+  const L = LANGS[a.li], col = L.col, ns = a.nodes, r = a.ring, ten = a.tension || 0;
   const out = a.state === 'retract' ? easeOut(clamp(a.out / 0.8, 0, 1)) : 0, lift = out * H * 0.6, fade = 1 - out;
   const last = a.state === 'retract' ? a.cut : ns.length;
-  const tn = a.tension || 0;
-  ctx.strokeStyle = rgba(mix([230, 232, 238], col, tn), (0.22 + tn * 0.55) * fade); ctx.lineWidth = Math.max(0.6, S * 0.0014 * (1 + tn * 1.2));
-  ctx.beginPath(); ctx.moveTo(a.x, -10);
-  for (let i = 0; i < last; i++) ctx.lineTo(ns[i].x, ns[i].y - lift);
-  if (a.state !== 'retract') ctx.lineTo(r.x, r.y - RING);
-  ctx.stroke();
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `500 ${a.size}px ${FONT}`;
-  for (let i = 1; i < last; i++) {
-    const n = ns[i], prev = ns[i - 1], ang = Math.atan2(n.x - prev.x, n.y - prev.y);
-    ctx.save(); ctx.translate(n.x, n.y - lift); ctx.rotate(-ang * 0.8);
-    const k = Math.max(n.glow, a.p * 0.6);
-    ctx.fillStyle = rgba(mix(WHITE, col, k * 0.8), 0.92 * fade);
-    ctx.fillText(n.ch, 0, 0);
-    if (k > 0.05) { ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = rgba(col, 0.35 * k * fade); ctx.scale(1.08, 1.08); ctx.fillText(n.ch, 0, 0); }
-    ctx.restore();
-  }
+  const ry = RING * (1 + ten * 0.18);
+  drawStrand(ns.slice(0, last), { ax: a.x, size: a.size, col, alpha: 0.95, tension: ten, lift, fade, pulse: !!a.grab, end: a.state === 'retract' ? null : [r.x, r.y - ry] });
   if (a.state === 'retract') {
     const k = clamp(a.out / 0.6, 0, 1);
-    ctx.strokeStyle = rgba(col, 0.8 * (1 - k)); ctx.lineWidth = Math.max(1.5, S * 0.004);
-    ctx.beginPath(); ctx.arc(r.x, r.y, RING * (1 + k * 1.6), 0, 7); ctx.stroke();
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = rgba(col, 0.8 * (1 - k)); ctx.lineWidth = Math.max(1.5, S * 0.004) * (1 - k * 0.7);
+    ctx.beginPath(); ctx.arc(r.x, r.y, RING * (1 + easeOut(k) * 1.8), 0, 7); ctx.stroke(); ctx.restore();
     return;
   }
-  const ten = a.tension || 0;
   if (a.grab && a.hand && a.grab !== 'g') {
     const gd = Math.hypot(a.hand[0] - r.x, a.hand[1] - r.y);
-    if (gd > RING * 0.6) {
-      ctx.save(); ctx.globalCompositeOperation = 'lighter';
-      ctx.strokeStyle = rgba(col, 0.25 + ten * 0.5); ctx.lineWidth = Math.max(1, S * 0.003 * (1 - ten * 0.5)); ctx.setLineDash([S * 0.01, S * 0.008]);
-      ctx.beginPath(); ctx.moveTo(r.x, r.y + RING * 0.6); ctx.lineTo(a.hand[0], a.hand[1]); ctx.stroke(); ctx.restore();
+    if (gd > RING * 0.7) {
+      const sx = r.x, sy = r.y + ry * 0.9, ex = a.hand[0], ey = a.hand[1], mx = (sx + ex) / 2, my = (sy + ey) / 2 + gd * 0.12 * (1 - ten);
+      ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
+      for (const [w, al] of [[S * 0.008, 0.08], [Math.max(1, S * 0.0018), 0.55]]) {
+        ctx.strokeStyle = rgba(mix(WHITE, col, 0.6), al * (0.4 + ten * 0.6)); ctx.lineWidth = w;
+        ctx.beginPath(); ctx.moveTo(sx, sy); ctx.quadraticCurveTo(mx, my, ex, ey); ctx.stroke();
+      }
+      ctx.restore();
     }
   }
-  const breathe = 1 + Math.sin(time * 1.6) * 0.035 * (a.state === 'hang' && !a.grab ? 1 : 0), R = RING * breathe;
-  const halo = ctx.createRadialGradient(r.x, r.y, R * 0.5, r.x, r.y, R * 2.4);
-  halo.addColorStop(0, rgba(mix(WHITE, col, a.p), 0.1 + a.p * 0.35)); halo.addColorStop(1, rgba(col, 0));
-  ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(r.x, r.y, R * 2.4, 0, 7); ctx.fill();
-  if (a.p > 0) {
-    const fill = ctx.createRadialGradient(r.x, r.y, 0, r.x, r.y, R);
-    fill.addColorStop(0, rgba(col, 0.55 * a.p)); fill.addColorStop(1, rgba(col, 0.1 * a.p));
-    ctx.fillStyle = fill; ctx.beginPath(); ctx.arc(r.x, r.y, R, 0, 7); ctx.fill();
-  }
-  ctx.strokeStyle = rgba(mix(WHITE, col, a.p), 0.75); ctx.lineWidth = Math.max(1.2, S * 0.0028 * (1 + ten));
-  ctx.beginPath(); ctx.ellipse(r.x, r.y, R * (1 - ten * 0.12), R * (1 + ten * 0.22), 0, 0, 7); ctx.stroke();
-  if (a.p > 0) { ctx.strokeStyle = rgba(col, 0.95); ctx.lineWidth = Math.max(2, S * 0.005); ctx.beginPath(); ctx.arc(r.x, r.y, R + S * 0.013, -Math.PI / 2, -Math.PI / 2 + a.p * Math.PI * 2); ctx.stroke(); }
+  drawRing(a);
 }
 function drawFallen() {
   let lastFont = '';
