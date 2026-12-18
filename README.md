@@ -1,11 +1,7 @@
 # Pull strings – Feel the Knowledge
 
-**index.html – Threads of letters.** A dark, fog-filled room hung with threads of letters from six alphabets (Latin, Arabic, Devanagari, Cyrillic, Greek, Chinese) at three depths. Your hands are drawn as lines of light; moving them swings the threads and stirs the fog. Swipe a thread down fast, or keep touching it, and its letters fall and settle into thin flowing lines of text on the floor while a new thread grows back. Six plain circles wait around the edges; hold a hand in one and it lights up in colour, the room glows, threads of that alphabet take on the colour, and a few letters gather out of points of light. Soft lightning lights the fog now and then. Without a camera the mouse acts as a hand.
+**index.html – Threads of knowledge.** Designed for vertical screens (and works on any size). A few threads hang in fog, each spelling the word for knowledge in one language. Your hands appear as lines of light; brushing a thread plays a soft tone and swings it, pulling it down drops its letters onto a single line of text on the floor. Six plain circles wait at the sides; holding a hand in one lights it in colour, makes the room glow and forms the word for knowledge out of points of light: Wissen, علم, ज्ञान, знание, γνώση, 知识. Six dots show the languages found; finding all six brings the words together ("Six ways of saying the same thing."), then the room resets. When nobody is there, a ghost hand shows what to do. Ambient sound, tones, chords and soft thunder; rare lightning. Without a camera, a finger or the mouse acts as a hand.
 
-**smoke.html – Reach into the smoke (earlier version).** Coloured circles, letters gathered from light.
-
-**mirror.html – Breathe on the mirror (earlier version).** Breathe to fog the mirror, wipe to decode a hidden message.
-
-**storm.html – Storm strings (first version).** Pinch and pull strings to call different weather.
+Earlier versions: **threads.html** (threads of letters), **smoke.html** (reach into the smoke), **mirror.html** (breathe on the mirror), **storm.html** (storm strings).
 
 Open in Chrome and allow the camera. Hand tracking uses MediaPipe Hands, loaded from jsDelivr.
