@@ -1,8 +1,10 @@
 # Pull strings – Feel the Knowledge
 
-**index.html – Reach into the smoke.** Drifting smoke lit by random lightning. Your hands appear as light (a soft glow with five glowing fingertips and trails) and push the smoke as you move. Hold a hand in one of the six coloured circles and the whole screen glows in its colour, while a few letters from another alphabet gather out of points of light, hold, and scatter back into the smoke. Touch a letter and it breaks apart. Without a camera the mouse acts as a hand.
+**index.html – Threads of letters.** A dark, fog-filled room hung with threads of letters from six alphabets (Latin, Arabic, Devanagari, Cyrillic, Greek, Chinese) at three depths. Your hands are drawn as lines of light; moving them swings the threads and stirs the fog. Swipe a thread down fast, or keep touching it, and its letters fall to the floor and drift there as a river of text while a new thread grows back. Soft lightning lights the fog now and then. Without a camera the mouse acts as a hand.
 
-**mirror.html – Breathe on the mirror (earlier version).** Breathe to fog the mirror, wipe with your hand to decode a hidden message.
+**smoke.html – Reach into the smoke (earlier version).** Coloured circles, letters gathered from light.
+
+**mirror.html – Breathe on the mirror (earlier version).** Breathe to fog the mirror, wipe to decode a hidden message.
 
 **storm.html – Storm strings (first version).** Pinch and pull strings to call different weather.
 
