@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Storm strings</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@800&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;height:100%;background:#05070d;color:#e8ecf5;font:16px/1.5 Inter,system-ui,sans-serif;overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#cam{position:fixed;right:16px;bottom:16px;width:200px;border-radius:12px;transform:scaleX(-1);opacity:.5;border:1px solid #ffffff22;display:none;z-index:2}
+#hud{position:fixed;left:16px;bottom:14px;font-size:14px;color:#aab3c8;max-width:60vw;z-index:2}
+#start{position:fixed;inset:0;display:grid;place-items:center;background:#05070dd9;z-index:5}
+#start>div{text-align:center;max-width:540px;padding:24px}
+h1{font:800 72px/1 'Big Shoulders Display',Impact,sans-serif;margin:0 0 14px}
+p{margin:0 0 14px}
+button{font:600 16px Inter,sans-serif;padding:14px 22px;border-radius:12px;border:0;margin:6px;cursor:pointer;min-height:44px}
+button:focus-visible{outline:3px solid #cfd8ff;outline-offset:2px}
+.pri{background:#cfd8ff;color:#0a0f2a}.sec{background:#1b2236;color:#e8ecf5}
+#snd{position:fixed;top:14px;right:14px;z-index:4}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<video id="cam" playsinline muted></video>
+<div id="hud">Pinch your thumb and index finger near a string and pull down.</div>
+<button id="snd" class="sec">Sound: on</button>
+<div id="start"><div>
+<h1>Storm strings</h1>
+<p>Pull a string and the sky answers. Each string calls a different weather: lightning, thunder, rain, wind, hail or calm.</p>
+<p style="color:#aab3c8;font-size:14px">With the webcam: pinch your thumb and index finger near the end of a string, then pull your hand down. Without it: drag a string down with the mouse.</p>
+<button class="pri" id="go">Start with webcam</button><button class="sec" id="mouse">Use mouse instead</button>
+<p id="msg" style="color:#ffb347;font-size:14px;margin-top:10px"></p>
+</div></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+<script>
+{
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const video = document.getElementById('cam'), hudEl = document.getElementById('hud');
+const startEl = document.getElementById('start'), msgEl = document.getElementById('msg');
+let W = 0, H = 0, DPR = 1;
+
+const MODES = [
+  { w: 'Lightning', de: 'Blitz',  c: [207, 216, 255] },
+  { w: 'Thunder',   de: 'Donner', c: [140, 100, 255] },
+  { w: 'Rain',      de: 'Regen',  c: [60, 130, 255] },
+  { w: 'Wind',      de: 'Wind',   c: [46, 196, 182] },
+  { w: 'Hail',      de: 'Hagel',  c: [225, 240, 255] },
+  { w: 'Calm',      de: 'Stille', c: [255, 179, 71] }
+];
+const strings = MODES.map((m, i) => ({ m, i, ax: 0, top: 0, rest: 0, pull: 0, vel: 0, dx: 0, grab: null, fired: false }));
+
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, k) => a + (b - a) * k;
+
+let col = [70, 90, 160], tgt = [70, 90, 160];
+let rain = 0.3, rainT = 0.3, wind = 0.15, windT = 0.15, hail = 0, hailT = 0;
+let flash = 0, shake = 0, time = 0;
+let bolts = [], ripples = [], word = null;
+let groundY = 0, ledY = 0;
+
+const clouds = Array.from({ length: 18 }, (_, i) => ({ u: i / 18 + rand(-0.03, 0.03), v: rand(0.02, 0.2), r: rand(0.09, 0.17), s: rand(0.004, 0.012) }));
+const stars = Array.from({ length: 90 }, () => ({ u: Math.random(), v: Math.random() * 0.5, a: rand(0.3, 1) }));
+const drops = Array.from({ length: 700 }, () => ({ x: 0, y: 0, v: 0, l: 0, init: false }));
+const hailP = Array.from({ length: 140 }, () => ({ x: 0, y: 0, vx: 0, vy: 0, r: 0, init: false }));
+
+function resize() {
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = innerWidth; H = innerHeight;
+  cv.width = W * DPR; cv.height = H * DPR;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const n = strings.length, mar = Math.max(70, W * 0.13);
+  strings.forEach((s, i) => { s.ax = mar + (W - 2 * mar) * i / (n - 1); s.top = H * 0.25; s.rest = H * 0.58; });
+  groundY = H * 0.93; ledY = H * 0.25;
+}
+addEventListener('resize', resize);
+resize();
+
+/* ---------- sound ---------- */
+let AC = null, soundOn = true, rainG = null, windG = null, windF = null, brown = null;
+function audioInit() {
+  try {
+    AC = new (window.AudioContext || window.webkitAudioContext)();
+    const len = AC.sampleRate * 3;
+    const white = AC.createBuffer(1, len, AC.sampleRate), wd = white.getChannelData(0);
+    for (let i = 0; i < len; i++) wd[i] = Math.random() * 2 - 1;
+    brown = AC.createBuffer(1, len, AC.sampleRate);
+    const bd = brown.getChannelData(0); let last = 0;
+    for (let i = 0; i < len; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; bd[i] = last * 3.5; }
+    const mk = (type, f, q) => {
+      const src = AC.createBufferSource(); src.buffer = white; src.loop = true;
+      const fl = AC.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q;
+      const g = AC.createGain(); g.gain.value = 0;
+      src.connect(fl); fl.connect(g); g.connect(AC.destination); src.start();
+      return [g, fl];
+    };
+    [rainG] = mk('highpass', 1400, 0.4);
+    [windG, windF] = mk('bandpass', 400, 1.2);
+  } catch (e) { AC = null; }
+}
+function thunder(v, delay) {
+  if (!AC || !soundOn) return;
+  setTimeout(() => {
+    const t = AC.currentTime;
+    const src = AC.createBufferSource(); src.buffer = brown;
+    const fl = AC.createBiquadFilter(); fl.type = 'lowpass'; fl.frequency.value = 260;
+    const g = AC.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(v, t + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 2.8);
+    src.connect(fl); fl.connect(g); g.connect(AC.destination);
+    src.start(t); src.stop(t + 3);
+  }, delay);
+}
+function updateSound() {
+  if (!AC) return;
+  const t = AC.currentTime;
+  rainG.gain.setTargetAtTime(soundOn ? rain * 0.12 + hail * 0.05 : 0, t, 0.2);
+  windG.gain.setTargetAtTime(soundOn ? wind * 0.18 : 0, t, 0.3);
+  windF.frequency.setTargetAtTime(320 + 220 * Math.sin(time * 0.7), t, 0.3);
+}
+const sndBtn = document.getElementById('snd');
+sndBtn.addEventListener('click', () => {
+  soundOn = !soundOn; sndBtn.textContent = 'Sound: ' + (soundOn ? 'on' : 'off');
+  if (AC && AC.state === 'suspended') AC.resume();
+});
+
+/* ---------- weather events ---------- */
+function makeBolt(x, inCloud) {
+  const pts = [];
+  let px = x, py = H * 0.2;
+  const endY = inCloud ? H * 0.22 : groundY;
+  if (inCloud) {
+    let cx = x - W * 0.25;
+    for (let i = 0; i <= 14; i++) pts.push([cx + i * W * 0.035, H * 0.16 + rand(-H * 0.04, H * 0.04)]);
+  } else {
+    pts.push([px, py]);
+    while (py < endY) { py += rand(H * 0.03, H * 0.06); px += rand(-W * 0.03, W * 0.03); pts.push([px, Math.min(py, endY)]); }
+  }
+  const branches = [];
+  for (let k = 0; k < 3; k++) {
+    const st = pts[Math.floor(rand(1, pts.length - 2))];
+    if (!st) continue;
+    const b = [st.slice()]; let bx = st[0], by = st[1];
+    const dir = Math.random() < 0.5 ? -1 : 1;
+    for (let j = 0; j < 5; j++) { bx += dir * rand(W * 0.01, W * 0.03); by += rand(H * 0.015, H * 0.04); b.push([bx, by]); }
+    branches.push(b);
+  }
+  bolts.push({ pts, branches, life: 1 });
+}
+
+function fire(s) {
+  const m = s.m;
+  tgt = m.c.slice();
+  word = { w: m.w, de: m.de, t: 0, c: m.c };
+  ripples.push({ x: s.ax + s.dx, r: 0 });
+  switch (m.w) {
+    case 'Lightning': makeBolt(s.ax, false); flash = 1; shake = Math.max(shake, 0.3); thunder(0.8, 400); rainT = Math.max(rainT, 0.5); break;
+    case 'Thunder': makeBolt(rand(W * 0.3, W * 0.7), true); flash = 0.45; shake = 1; thunder(1.4, 0); break;
+    case 'Rain': rainT = 1; hailT = 0; break;
+    case 'Wind': windT = 1; break;
+    case 'Hail': hailT = 1; rainT = 0.35; break;
+    case 'Calm': rainT = 0; windT = 0.05; hailT = 0; break;
+  }
+}
+
+/* ---------- pointers: mouse + hands ---------- */
+const pointers = {};
+function pointerUpdate(id, x, y, down) {
+  let p = pointers[id];
+  if (!p) p = pointers[id] = { id, x, y, down: false, s: null, startY: 0 };
+  const was = p.down;
+  p.x = x; p.y = y; p.down = down;
+  if (down && !was) {
+    let best = null, bd = 1e9;
+    for (const s of strings) {
+      if (s.grab) continue;
+      const ex = s.ax + s.dx, ey = s.rest + s.pull;
+      const d = Math.abs(ex - x);
+      if (d < 75 && y > s.top + 30 && y < ey + 110 && d < bd) { best = s; bd = d; }
+    }
+    if (best) { p.s = best; best.grab = id; p.startY = y - best.pull; }
+  }
+  if (down && p.s) {
+    const s = p.s;
+    s.pull = clamp(y - p.startY, 0, H * 0.26); s.vel = 0;
+    s.dx = clamp(x - s.ax, -55, 55);
+    if (s.pull > H * 0.09 && !s.fired) { fire(s); s.fired = true; }
+  }
+  if (!down && p.s) { p.s.grab = null; p.s = null; }
+}
+function pointerGone(id) { if (pointers[id]) { pointerUpdate(id, pointers[id].x, pointers[id].y, false); delete pointers[id]; } }
+
+cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); pointerUpdate('m' + e.pointerId, e.clientX, e.clientY, true); });
+cv.addEventListener('pointermove', e => { const p = pointers['m' + e.pointerId]; if (p) pointerUpdate(p.id, e.clientX, e.clientY, p.down); });
+cv.addEventListener('pointerup', e => pointerGone('m' + e.pointerId));
+cv.addEventListener('pointercancel', e => pointerGone('m' + e.pointerId));
+
+let hands = null, handRes = [], pinch = [false, false], handsSeen = 0;
+async function startCam() {
+  msg('');
+  hud('Starting the camera…');
+  try {
+    const st = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: 'user' }, audio: false });
+    video.srcObject = st; await video.play();
+    video.style.display = 'block';
+  } catch (e) {
+    hud('Camera not available (' + (e.name || 'blocked') + '). You can still drag the strings with the mouse.');
+    return;
+  }
+  if (typeof Hands === 'undefined') { hud('Hand tracking could not load. Check your internet connection. The mouse still works.'); return; }
+  hud('Loading hand tracking… (needs internet the first time)');
+  hands = new Hands({ locateFile: f => 'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/' + f });
+  hands.setOptions({ maxNumHands: 2, modelComplexity: 0, minDetectionConfidence: 0.6, minTrackingConfidence: 0.5 });
+  hands.onResults(r => { handRes = r.multiHandLandmarks || []; });
+  try { if (hands.initialize) await hands.initialize(); } catch (e) { hud('Hand tracking failed to start. The mouse still works.'); return; }
+  hud('Ready. Pinch thumb + index finger near a string and pull down.');
+  pump();
+}
+async function pump() {
+  if (video.readyState >= 2) { try { await hands.send({ image: video }); } catch (e) {} }
+  requestAnimationFrame(pump);
+}
+function processHands() {
+  for (let i = 0; i < 2; i++) {
+    const lm = handRes[i];
+    if (!lm) { pinch[i] = false; pointerGone('h' + i); continue; }
+    const d = (a, b) => Math.hypot(lm[a].x - lm[b].x, lm[a].y - lm[b].y);
+    const ratio = d(4, 8) / Math.max(0.0001, d(0, 9));
+    if (!pinch[i] && ratio < 0.33) pinch[i] = true;
+    else if (pinch[i] && ratio > 0.5) pinch[i] = false;
+    const x = (1 - (lm[4].x + lm[8].x) / 2) * W, y = ((lm[4].y + lm[8].y) / 2) * H;
+    pointerUpdate('h' + i, x, y, pinch[i]);
+  }
+}
+
+/* ---------- drawing ---------- */
+const rgba = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+
+function drawSky() {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  const top = [lerp(8, col[0], 0.18 + flash * 0.6), lerp(10, col[1], 0.18 + flash * 0.6), lerp(20, col[2], 0.2 + flash * 0.6)];
+  g.addColorStop(0, rgba(top, 1));
+  g.addColorStop(0.55, rgba([6 + flash * 60, 8 + flash * 60, 16 + flash * 70], 1));
+  g.addColorStop(1, '#04060a');
+  ctx.fillStyle = g; ctx.fillRect(-20, -20, W + 40, H + 40);
+  const calm = clamp(1 - rain * 3 - hail * 3, 0, 1);
+  if (calm > 0.01) {
+    for (const s of stars) { ctx.fillStyle = `rgba(255,255,255,${s.a * calm * (0.6 + 0.4 * Math.sin(time * 2 + s.u * 30))})`; ctx.fillRect(s.u * W, s.v * H, 1.6, 1.6); }
+  }
+}
+
+function drawClouds(dt) {
+  const dark = 1 - clamp(1 - rain * 2 - hail * 2, 0, 1) * 0.5;
+  for (const c of clouds) {
+    c.u += c.s * (0.3 + wind * 3) * dt;
+    if (c.u > 1.2) c.u = -0.2;
+    const x = c.u * W, y = c.v * H, r = c.r * Math.max(W, H);
+    const g = ctx.createRadialGradient(x, y, r * 0.1, x, y, r);
+    const base = 22 + flash * 120;
+    g.addColorStop(0, `rgba(${base + 10},${base + 14},${base + 26},${0.85 * dark})`);
+    g.addColorStop(1, 'rgba(10,12,20,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+  }
+  const glow = ctx.createLinearGradient(0, ledY - H * 0.1, 0, ledY + H * 0.05);
+  glow.addColorStop(0, rgba(col, 0));
+  glow.addColorStop(0.7, rgba(col, 0.22));
+  glow.addColorStop(1, rgba(col, 0));
+  ctx.fillStyle = glow; ctx.fillRect(0, ledY - H * 0.1, W, H * 0.15);
+}
+
+function drawLeds(dt) {
+  const n = 56, x0 = W * 0.04, x1 = W * 0.96;
+  for (const r of ripples) r.r += W * 0.9 * dt;
+  ripples = ripples.filter(r => r.r < W * 1.2);
+  for (let i = 0; i < n; i++) {
+    const x = x0 + (x1 - x0) * i / (n - 1);
+    let b = 0.5 + 0.08 * Math.sin(time * 1.5 + i * 0.4);
+    for (const r of ripples) { const d = Math.abs(Math.abs(x - r.x) - r.r); b += Math.max(0, 1 - d / 60) * (1 - r.r / (W * 1.2)); }
+    b = clamp(b + flash * 0.5, 0, 1.4);
+    ctx.fillStyle = rgba(col, 0.18 * b); ctx.beginPath(); ctx.arc(x, ledY, 14, 0, 7); ctx.fill();
+    ctx.fillStyle = rgba(col.map(v => Math.min(255, v * (0.5 + b * 0.6))), 1); ctx.beginPath(); ctx.arc(x, ledY, 4.5, 0, 7); ctx.fill();
+  }
+}
+
+function drawStrings(dt) {
+  for (const s of strings) {
+    if (!s.grab) {
+      s.vel += (-s.pull * 60 - s.vel * 7) * dt;
+      s.pull = Math.max(-H * 0.02, s.pull + s.vel * dt);
+      s.dx *= Math.pow(0.02, dt);
+      if (s.pull < H * 0.03) s.fired = false;
+    }
+    const sway = Math.sin(time * 1.8 + s.i * 1.3) * wind * 26;
+    const ex = s.ax + s.dx + sway, ey = s.rest + s.pull;
+    ctx.strokeStyle = s.grab ? '#ffffff' : 'rgba(220,226,240,.75)';
+    ctx.lineWidth = s.grab ? 2.2 : 1.5;
+    ctx.beginPath(); ctx.moveTo(s.ax, s.top);
+    ctx.quadraticCurveTo(s.ax + sway * 0.6 + s.dx * 0.3, (s.top + ey) / 2, ex, ey); ctx.stroke();
+    ctx.fillStyle = rgba(s.m.c, s.grab ? 1 : 0.85);
+    ctx.beginPath(); ctx.arc(ex, ey, s.grab ? 12 : 9, 0, 7); ctx.fill();
+    ctx.font = '600 13px Inter, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    ctx.fillStyle = 'rgba(232,236,245,.7)';
+    ctx.fillText(s.m.w, ex, ey + 18);
+  }
+}
+
+function drawWeather(dt) {
+  const ang = 0.08 + wind * 0.55;
+  const nR = Math.floor(rain * drops.length);
+  ctx.strokeStyle = 'rgba(170,195,235,.45)'; ctx.lineWidth = 1.1; ctx.beginPath();
+  for (let i = 0; i < nR; i++) {
+    const d = drops[i];
+    if (!d.init || d.y > groundY) { d.x = rand(-W * 0.3, W); d.y = d.init ? rand(-60, 0) : rand(0, groundY); d.v = rand(H * 0.9, H * 1.4); d.l = rand(10, 22); d.init = true; }
+    d.y += d.v * dt; d.x += d.v * ang * dt;
+    ctx.moveTo(d.x, d.y); ctx.lineTo(d.x - d.l * ang, d.y - d.l);
+  }
+  ctx.stroke();
+  const nH = Math.floor(hail * hailP.length);
+  ctx.fillStyle = 'rgba(235,245,255,.9)';
+  for (let i = 0; i < nH; i++) {
+    const p = hailP[i];
+    if (!p.init || p.y > H + 10 || p.x > W + 20) { p.x = rand(-W * 0.2, W); p.y = rand(-H * 0.3, 0); p.vy = rand(H * 0.8, H * 1.2); p.vx = 0; p.r = rand(2, 4); p.init = true; }
+    p.vy += H * 1.5 * dt; p.y += p.vy * dt; p.x += (p.vx + wind * H * 0.4) * dt;
+    if (p.y > groundY && p.vy > 0) { p.y = groundY; p.vy *= -0.32; p.vx = rand(-60, 60); if (Math.abs(p.vy) < 40) p.y = H + 20; }
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.fill();
+  }
+}
+
+function drawBolts(dt) {
+  for (const b of bolts) {
+    b.life -= dt * 1.3;
+    const a = clamp(b.life, 0, 1) * (0.6 + 0.4 * Math.random());
+    ctx.save();
+    ctx.shadowColor = rgba([200, 210, 255], 1); ctx.shadowBlur = 24;
+    ctx.strokeStyle = `rgba(245,248,255,${a})`; ctx.lineJoin = 'round';
+    ctx.lineWidth = 3.2; ctx.beginPath();
+    b.pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke();
+    ctx.lineWidth = 1.4;
+    for (const br of b.branches) { ctx.beginPath(); br.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke(); }
+    ctx.restore();
+  }
+  bolts = bolts.filter(b => b.life > 0);
+}
+
+function drawGround() {
+  ctx.fillStyle = '#04060a'; ctx.fillRect(-20, groundY, W + 40, H - groundY + 20);
+  const g = ctx.createLinearGradient(0, groundY, 0, H);
+  g.addColorStop(0, rgba(col, 0.18 + flash * 0.3)); g.addColorStop(1, rgba(col, 0));
+  ctx.fillStyle = g; ctx.fillRect(-20, groundY, W + 40, H - groundY + 20);
+}
+
+function drawWord(dt) {
+  if (!word) return;
+  word.t += dt;
+  const t = word.t, a = t < 0.25 ? t / 0.25 : t < 2.2 ? 1 : 1 - (t - 2.2) / 0.9;
+  if (a <= 0) { word = null; return; }
+  const size = Math.min(W * 0.1, 110), y = H * 0.1;
+  ctx.save();
+  ctx.globalAlpha = a; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.shadowColor = rgba(word.c, 0.9); ctx.shadowBlur = 30;
+  ctx.fillStyle = rgba(word.c.map(v => Math.min(255, v + 40)), 1);
+  ctx.font = `800 ${size}px 'Big Shoulders Display', Impact, sans-serif`;
+  ctx.fillText(word.w, W / 2, y - (1 - Math.min(1, t * 3)) * 20);
+  ctx.shadowBlur = 0; ctx.fillStyle = 'rgba(232,236,245,.75)';
+  ctx.font = `600 ${Math.max(14, size * 0.17)}px Inter, sans-serif`;
+  ctx.fillText(word.de, W / 2, y + size * 0.6);
+  ctx.restore();
+}
+
+function drawHands() {
+  for (let i = 0; i < handRes.length && i < 2; i++) {
+    const lm = handRes[i];
+    const P = k => [(1 - lm[k].x) * W, lm[k].y * H];
+    const a = P(4), b = P(8);
+    ctx.strokeStyle = pinch[i] ? '#ffffff' : 'rgba(255,255,255,.35)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    for (const p of [a, b]) {
+      ctx.fillStyle = pinch[i] ? '#ffffff' : 'rgba(255,255,255,.55)';
+      ctx.beginPath(); ctx.arc(p[0], p[1], pinch[i] ? 7 : 5, 0, 7); ctx.fill();
+    }
+  }
+}
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now; time += dt;
+  if (hands) processHands();
+  for (let k = 0; k < 3; k++) col[k] = lerp(col[k], tgt[k], 1 - Math.pow(0.15, dt));
+  rain = lerp(rain, rainT, 1 - Math.pow(0.3, dt));
+  wind = lerp(wind, windT, 1 - Math.pow(0.3, dt));
+  hail = lerp(hail, hailT, 1 - Math.pow(0.3, dt));
+  if (windT > 0.2) windT = Math.max(0.2, windT - dt * 0.06);
+  flash *= Math.pow(0.02, dt); shake *= Math.pow(0.03, dt);
+  if (Math.random() < dt * 0.05 * rain && !bolts.length) { flash = Math.max(flash, 0.15); }
+
+  ctx.save();
+  if (shake > 0.01) ctx.translate(rand(-1, 1) * shake * 14, rand(-1, 1) * shake * 10);
+  drawSky(); drawClouds(dt); drawBolts(dt); drawLeds(dt); drawWeather(dt); drawGround(); drawStrings(dt); drawWord(dt); drawHands();
+  ctx.restore();
+  updateSound();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+function hud(t) { hudEl.textContent = t; }
+function msg(t) { msgEl.textContent = t; }
+function begin() { startEl.style.display = 'none'; if (!AC) audioInit(); if (AC && AC.state === 'suspended') AC.resume(); }
+document.getElementById('go').addEventListener('click', () => {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { msg('This browser can\u2019t use the webcam here. Open the file in Chrome, or use the mouse.'); return; }
+  begin(); startCam();
+});
+document.getElementById('mouse').addEventListener('click', () => { begin(); hud('Drag a string down with the mouse to call the weather.'); });
+}
+</script>
+</body>
+</html>
