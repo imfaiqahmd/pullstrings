@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Threads of knowledge</title>
+<meta name="description" content="An interactive webcam installation for Feel the Knowledge, designed for vertical screens. Threads of letters hang in fog; your hands appear as lines of light. Reaching into one of six circles forms the word for knowledge in another language out of points of light; finding all six brings them together.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Noto+Sans:wght@500&family=Noto+Sans+Arabic:wght@500&family=Noto+Sans+Devanagari:wght@500&family=Noto+Sans+SC:wght@500&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;height:100%;background:#000;color:#f2f2f0;font:16px/1.5 Inter,system-ui,sans-serif;overflow:hidden;overscroll-behavior:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#hud{position:fixed;left:16px;bottom:calc(12px + env(safe-area-inset-bottom));font-size:12px;color:rgba(242,242,240,.4);z-index:2}
+#snd{position:fixed;top:calc(12px + env(safe-area-inset-top));right:12px;z-index:3;width:44px;height:44px;border-radius:50%;border:1px solid rgba(242,242,240,.25);background:rgba(0,0,0,.25);color:rgba(242,242,240,.75);display:none;align-items:center;justify-content:center;cursor:pointer}
+#snd svg{width:18px;height:18px}
+#start{position:fixed;inset:0;display:grid;place-items:center;background:#000;z-index:5;transition:opacity 1s}
+#start>div{text-align:center;max-width:440px;padding:24px}
+h1{font:400 clamp(42px,11vw,76px)/1.02 'Instrument Serif',Georgia,serif;margin:0 0 16px;letter-spacing:-.01em}
+#start p{margin:0 0 28px;color:rgba(242,242,240,.55);font-size:15px}
+#go{font:500 15px Inter,sans-serif;padding:14px 38px;border-radius:999px;border:1px solid rgba(242,242,240,.5);background:transparent;color:#f2f2f0;cursor:pointer;min-height:44px}
+#go:hover{background:rgba(242,242,240,.08)}
+#touch{display:block;margin:16px auto 0;background:none;border:0;color:rgba(242,242,240,.45);font:400 13px Inter,sans-serif;cursor:pointer;text-decoration:underline;text-underline-offset:3px;min-height:44px}
+button:focus-visible{outline:2px solid #f2f2f0;outline-offset:3px}
+#msg{color:#e8c39a;font-size:13px;margin-top:14px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<video id="cam" playsinline muted style="display:none"></video>
+<div id="hud"></div>
+<button id="snd" aria-label="Sound on or off"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path id="wave" d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg></button>
+<div id="start"><div>
+<h1>Threads of knowledge</h1>
+<p>Stand in front of the screen and raise your hands.</p>
+<button id="go">Begin</button>
+<button id="touch">No camera? Use your finger or the mouse</button>
+<div id="msg"></div>
+</div></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+<script>
+{
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const video = document.getElementById('cam'), hudEl = document.getElementById('hud');
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, k) => a + (b - a) * k;
+const rand = (a, b) => a + Math.random() * (b - a);
+const ease = t => t * t * (3 - 2 * t);
+const easeOut = t => 1 - Math.pow(1 - t, 3);
+const mix = (a, b, k) => a.map((v, i) => lerp(v, b[i], k));
+const rgba = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+const FONT = "'Noto Sans','Noto Sans Arabic','Noto Sans Devanagari','Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif";
+const WHITE = [232, 234, 240];
+
+const LANGS = [
+  { word: 'Wissen', nodes: ['W', 'I', 'S', 'S', 'E', 'N'], col: [242, 180, 90],  note: 220.0 },
+  { word: '\u0639\u0644\u0645', nodes: ['\u0639', '\u0644', '\u0645'], col: [70, 205, 190],  note: 261.63 },
+  { word: '\u091c\u094d\u091e\u093e\u0928', nodes: ['\u091c\u094d\u091e\u093e', '\u0928'], col: [120, 210, 140], note: 293.66 },
+  { word: '\u0437\u043d\u0430\u043d\u0438\u0435', nodes: ['\u0437', '\u043d', '\u0430', '\u043d', '\u0438', '\u0435'], col: [90, 145, 255],  note: 329.63 },
+  { word: '\u03b3\u03bd\u03ce\u03c3\u03b7', nodes: ['\u03b3', '\u03bd', '\u03ce', '\u03c3', '\u03b7'], col: [165, 130, 255], note: 392.0 },
+  { word: '\u77e5\u8bc6', nodes: ['\u77e5', '\u8bc6'], col: [225, 150, 225], note: 440.0 }
+];
+
+let W = 0, H = 0, S = 0, DPR = 1, floorY = 0;
+let threads = [], circles = [];
+
+/* ---------- fog ---------- */
+const fogB = document.createElement('canvas'), fbX = fogB.getContext('2d');
+const fogF = document.createElement('canvas'), ffX = fogF.getContext('2d');
+function valueNoise(seed, n) {
+  const g = new Float32Array((n + 1) * (n + 1));
+  let st = seed * 9301 + 49297;
+  for (let i = 0; i < g.length; i++) { st = (st * 9301 + 49297) % 233280; g[i] = st / 233280; }
+  return (x, y) => {
+    const xi = Math.floor(x) % n, yi = Math.floor(y) % n, xf = x - Math.floor(x), yf = y - Math.floor(y);
+    const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf), r = n + 1;
+    return lerp(lerp(g[yi * r + xi], g[yi * r + xi + 1], u), lerp(g[(yi + 1) * r + xi], g[(yi + 1) * r + xi + 1], u), v);
+  };
+}
+const TEX = [1, 2, 3, 4].map(seed => {
+  const s = 160, c = document.createElement('canvas'); c.width = c.height = s;
+  const x = c.getContext('2d'), img = x.createImageData(s, s), nz = valueNoise(seed, 48);
+  for (let j = 0; j < s; j++) for (let i = 0; i < s; i++) {
+    let f = 0, amp = 0.5, fr = 3.5 / s;
+    for (let o = 0; o < 4; o++) { f += amp * nz(i * fr + seed * 7, j * fr * (seed % 2 ? 1.6 : 1) + seed * 3); amp *= 0.5; fr *= 2; }
+    const dx = (i - s / 2) / (s / 2), dy = (j - s / 2) / (s / 2);
+    const fall = clamp(1 - Math.hypot(dx, dy), 0, 1), w = clamp((f - 0.33) / 0.45, 0, 1), k = (j * s + i) * 4;
+    img.data[k] = img.data[k + 1] = img.data[k + 2] = 255; img.data[k + 3] = Math.pow(w, 1.3) * Math.pow(fall, 1.4) * 255;
+  }
+  x.putImageData(img, 0, 0);
+  return c;
+});
+let fog = [];
+function newPuff(p) {
+  p.x = rand(-0.2, 1.2) * W; p.y = rand(-0.1, 1.1) * H; p.vx = rand(-5, 5); p.vy = rand(-8, -2);
+  p.s = rand(0.45, 0.9) * Math.max(W, H); p.rot = rand(0, 6.28); p.vr = rand(-0.04, 0.04);
+  p.t = 0; p.life = rand(18, 30); p.a = rand(0.35, 0.6); p.tex = (Math.random() * 4) | 0;
+  return p;
+}
+
+/* ---------- layout ---------- */
+function makeThread(li, x, near) {
+  const lang = LANGS[li], size = S * (near ? 0.05 : 0.032), gap = size * 1.25;
+  const len = clamp(Math.round((near ? rand(0.2, 0.3) : rand(0.3, 0.42)) * H / gap), 4, 30);
+  const nodes = [];
+  for (let i = 0; i < len; i++) {
+    const ch = lang.nodes[i % (lang.nodes.length + 1)] || '\u00b7';
+    nodes.push({ ch, x, y: i * gap - gap, px: x, py: i * gap - gap, glow: 0, vis: 1, last: 0 });
+  }
+  return { li, x, near, size, gap, nodes, touch: 0, state: 'hang', regrow: 0, cg: 0, pluck: 0 };
+}
+function resize() {
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = innerWidth; H = innerHeight; S = Math.min(W, H * 0.62); floorY = H * 0.85;
+  cv.width = W * DPR; cv.height = H * DPR; ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  for (const c of [fogB, fogF]) { c.width = Math.ceil(W / 3); c.height = Math.ceil(H / 3); }
+  const xs = [0.1, 0.27, 0.42, 0.58, 0.73, 0.9], order = [0, 3, 1, 4, 2, 5];
+  threads = xs.map((x, i) => makeThread(order[i], x * W, i !== 2 && i !== 3));
+  const r = clamp(S * 0.075, 26, 90), cx = W < H ? 0.15 : 0.12;
+  const pos = [[cx, 0.4], [cx, 0.54], [cx, 0.68], [1 - cx, 0.4], [1 - cx, 0.54], [1 - cx, 0.68]];
+  circles = LANGS.map((L, i) => ({ li: i, x: pos[i][0] * W, y: pos[i][1] * H, r, p: 0, cool: 0, lit: 0, wave: -1, ph: rand(0, 6) }));
+  if (!fog.length) fog = Array.from({ length: 46 }, (_, i) => ({ front: i % 3 === 0 })).map(p => { newPuff(p); p.t = rand(0, 10); return p; });
+}
+
+/* ---------- sound ---------- */
+let AC = null, master = null, delayIn = null, brown = null, muted = false, windF = null;
+function audioInit() {
+  try {
+    AC = new (window.AudioContext || window.webkitAudioContext)();
+    master = AC.createGain(); master.gain.value = 0.9; master.connect(AC.destination);
+    delayIn = AC.createDelay(1.5); delayIn.delayTime.value = 0.42;
+    const fb = AC.createGain(); fb.gain.value = 0.38;
+    const lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1800;
+    delayIn.connect(lp); lp.connect(fb); fb.connect(delayIn); lp.connect(master);
+    const drone = AC.createGain(); drone.gain.value = 0; drone.connect(master);
+    drone.gain.linearRampToValueAtTime(0.045, AC.currentTime + 5);
+    [[55, 'triangle', 0.5, -5], [82.41, 'triangle', 0.35, 5], [110, 'sine', 0.25, 0]].forEach(([f, t, g, d]) => {
+      const o = AC.createOscillator(); o.type = t; o.frequency.value = f; o.detune.value = d;
+      const gg = AC.createGain(); gg.gain.value = g; o.connect(gg); gg.connect(drone); o.start();
+    });
+    const len = AC.sampleRate * 3, wb = AC.createBuffer(1, len, AC.sampleRate), wd = wb.getChannelData(0);
+    for (let i = 0; i < len; i++) wd[i] = Math.random() * 2 - 1;
+    brown = AC.createBuffer(1, len, AC.sampleRate);
+    const bd = brown.getChannelData(0); let last = 0;
+    for (let i = 0; i < len; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; bd[i] = last * 3.5; }
+    const ns = AC.createBufferSource(); ns.buffer = wb; ns.loop = true;
+    windF = AC.createBiquadFilter(); windF.type = 'bandpass'; windF.frequency.value = 450; windF.Q.value = 0.8;
+    const wg = AC.createGain(); wg.gain.value = 0.012; ns.connect(windF); windF.connect(wg); wg.connect(master); ns.start();
+  } catch (e) { AC = null; }
+}
+function tone(freq, dur, vol, type = 'sine', when = 0, attack = 0.015) {
+  if (!AC || muted) return;
+  const t = AC.currentTime + when, o = AC.createOscillator(), g = AC.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + attack); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(master); g.connect(delayIn); o.start(t); o.stop(t + dur + 0.1);
+}
+function chord(base, big) {
+  const parts = big ? [1, 1.5, 2, 2.5, 3, 4] : [1, 1.5, 2];
+  parts.forEach((m, i) => tone(base * m / 2, big ? 6 : 3.5, (big ? 0.05 : 0.06) / (1 + i * 0.4), 'triangle', i * 0.06, 0.4));
+}
+function rumble(vol) {
+  if (!AC || muted) return;
+  const t = AC.currentTime + 0.25, s = AC.createBufferSource(); s.buffer = brown;
+  const f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 160;
+  const g = AC.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.3); g.gain.exponentialRampToValueAtTime(0.0001, t + 3);
+  s.connect(f); f.connect(g); g.connect(master); s.start(t); s.stop(t + 3.2);
+}
+const sndBtn = document.getElementById('snd');
+sndBtn.addEventListener('click', () => {
+  muted = !muted; document.getElementById('wave').style.display = muted ? 'none' : '';
+  if (master) master.gain.setTargetAtTime(muted ? 0 : 0.9, AC.currentTime, 0.1);
+});
+
+/* ---------- hands ---------- */
+let hands = null, handRes = [], fresh = false;
+const handState = [null, null];
+const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[0,17],[17,18],[18,19],[19,20]];
+const TOUCH = [4, 8, 12, 16, 20, 0, 5, 9, 13, 17];
+async function startCam() {
+  try {
+    const st = await navigator.mediaDevices.getUserMedia({ video: { width: 960, height: 540, facingMode: 'user' }, audio: false });
+    video.srcObject = st; await video.play();
+  } catch (e) { hud('Camera not available. Use your finger or the mouse.'); return; }
+  if (typeof Hands === 'undefined') { hud('Hand tracking could not load. Check the internet connection.'); return; }
+  hud('Loading hand tracking\u2026');
+  hands = new Hands({ locateFile: f => 'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/' + f });
+  hands.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+  hands.onResults(r => { const L = r.multiHandLandmarks || [], hd = r.multiHandedness || []; handRes = L.map((lm, i) => ({ lm, label: hd[i] && hd[i].label })); fresh = true; });
+  try { if (hands.initialize) await hands.initialize(); } catch (e) { hud('Hand tracking failed to start.'); hands = null; return; }
+  hud('');
+  pump();
+}
+async function pump() {
+  if (video.readyState >= 2) { try { await hands.send({ image: video }); } catch (e) {} }
+  requestAnimationFrame(pump);
+}
+function toScreen(lm) {
+  const vw = video.videoWidth || 960, vh = video.videoHeight || 540, ar = W / H;
+  let sw = vw, sh = vw / ar; if (sh > vh) { sh = vh; sw = vh * ar; }
+  return [((1 - lm.x) * vw - (vw - sw) / 2) / sw * W, (lm.y * vh - (vh - sh) / 2) / sh * H];
+}
+function processHands(dt) {
+  const seen = [false, false];
+  for (const d of handRes) {
+    const pts = d.lm.map(toScreen);
+    let i = d.label === 'Left' ? 0 : d.label === 'Right' ? 1 : -1;
+    if (i < 0 || seen[i]) {
+      let best = -1, bd = 1e9;
+      for (let k = 0; k < 2; k++) { if (seen[k]) continue; const h = handState[k]; const dd = h ? Math.hypot(h.p[0][0] - pts[0][0], h.p[0][1] - pts[0][1]) : 5e8; if (dd < bd) { bd = dd; best = k; } }
+      i = best;
+    }
+    if (i < 0) continue; seen[i] = true;
+    let h = handState[i];
+    if (!h || Math.hypot(h.p[0][0] - pts[0][0], h.p[0][1] - pts[0][1]) > Math.max(W, H) * 0.35)
+      h = handState[i] = { p: pts.map(q => q.slice()), prev: pts.map(q => q.slice()), tgt: pts, v: pts.map(() => [0, 0]), gone: 0, size: 60 };
+    h.tgt = pts; h.gone = 0;
+  }
+  for (let i = 0; i < 2; i++) {
+    const h = handState[i]; if (!h) continue;
+    if (!seen[i]) h.gone += fresh ? dt : dt * 0.5;
+    if (h.gone > 0.6) { handState[i] = null; continue; }
+    const sp = Math.hypot(h.tgt[0][0] - h.p[0][0], h.tgt[0][1] - h.p[0][1]);
+    const k = clamp(1 - Math.pow(0.02, dt) + sp / 900, 0, 0.9);
+    for (let j = 0; j < 21; j++) {
+      h.prev[j][0] = h.p[j][0]; h.prev[j][1] = h.p[j][1];
+      h.p[j][0] = lerp(h.p[j][0], h.tgt[j][0], k); h.p[j][1] = lerp(h.p[j][1], h.tgt[j][1], k);
+      h.v[j][0] = lerp(h.v[j][0], (h.p[j][0] - h.prev[j][0]) / Math.max(dt, 0.001), 0.25);
+      h.v[j][1] = lerp(h.v[j][1], (h.p[j][1] - h.prev[j][1]) / Math.max(dt, 0.001), 0.25);
+    }
+    h.size = Math.hypot(h.p[0][0] - h.p[9][0], h.p[0][1] - h.p[9][1]);
+  }
+  fresh = false;
+}
+
+/* ---------- pointer (mouse or finger) ---------- */
+const ptr = { x: -9999, y: -9999, px: -9999, py: -9999, on: false, vx: 0, vy: 0, trail: [] };
+cv.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' || ptr.on) { ptr.x = e.clientX; ptr.y = e.clientY; ptr.on = true; } });
+cv.addEventListener('pointerdown', e => { ptr.x = ptr.px = e.clientX; ptr.y = ptr.py = e.clientY; ptr.on = true; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') ptr.on = false; });
+cv.addEventListener('pointercancel', () => { ptr.on = false; });
+cv.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') ptr.on = false; });
+
+/* ---------- attract mode: a ghost hand shows what to do ---------- */
+const GHOST = [[0,0],[-.35,-.15],[-.62,-.38],[-.8,-.6],[-.95,-.8],[-.35,-.9],[-.42,-1.3],[-.46,-1.55],[-.5,-1.78],[-.08,-.95],[-.08,-1.42],[-.08,-1.7],[-.08,-1.95],[.18,-.9],[.24,-1.32],[.27,-1.58],[.3,-1.8],[.4,-.78],[.5,-1.08],[.56,-1.28],[.6,-1.46]];
+let lastActive = -99, ghost = { t: 0, target: 0, a: 0, x: 0, y: 0 };
+function ghostPose() {
+  const u = S * 0.09, g = ghost, c = circles[g.target];
+  const home = [W / 2, H * 1.05 + u * 2];
+  const at = [c.x + u * 0.05, c.y + u * 0.62];
+  let k;
+  if (g.t < 2.6) k = ease(g.t / 2.6); else if (g.t < 4.4) k = 1; else if (g.t < 6.6) k = 1 - ease((g.t - 4.4) / 2.2); else k = 0;
+  g.x = lerp(home[0], at[0], k) + Math.sin(time * 1.3) * u * 0.08; g.y = lerp(home[1], at[1], k) + Math.cos(time * 1.1) * u * 0.06;
+  const flip = c.x > W / 2 ? -1 : 1;
+  return GHOST.map(([x, y]) => [g.x + x * u * flip, g.y + y * u]);
+}
+
+/* ---------- words made of light ---------- */
+let motes = [];
+const glyphC = document.createElement('canvas'), glyphX = glyphC.getContext('2d', { willReadFrequently: true });
+function wordPoints(word, maxW, maxSize) {
+  glyphX.font = `500 100px ${FONT}`;
+  const w100 = glyphX.measureText(word).width || 100;
+  const size = Math.min(maxSize, maxW / w100 * 100);
+  const cw = Math.ceil(w100 * size / 100 + size * 0.6), ch = Math.ceil(size * 1.6);
+  glyphC.width = cw; glyphC.height = ch;
+  glyphX.clearRect(0, 0, cw, ch); glyphX.fillStyle = '#fff'; glyphX.textAlign = 'center'; glyphX.textBaseline = 'middle';
+  glyphX.font = `500 ${size}px ${FONT}`; glyphX.direction = 'inherit';
+  glyphX.fillText(word, cw / 2, ch / 2);
+  const d = glyphX.getImageData(0, 0, cw, ch).data, pts = [];
+  let step = Math.max(2, Math.round(size / 34));
+  for (let y = 0; y < ch; y += step) for (let x = 0; x < cw; x += step) if (d[(y * cw + x) * 4 + 3] > 130) pts.push([x - cw / 2, y - ch / 2]);
+  return pts;
+}
+function spawnWord(li, cx, cy, maxW, maxSize, from, hold) {
+  const L = LANGS[li];
+  for (const [ox, oy] of wordPoints(L.word, maxW, maxSize))
+    motes.push({ sx: from[0] + rand(-from[2], from[2]), sy: from[1] + rand(-from[2], from[2]), tx: cx + ox, ty: cy + oy, x: from[0], y: from[1],
+      age: -rand(0, 0.45), vx: 0, vy: 0, ph: rand(0, 6.28), col: L.col, sz: rand(1.2, 2.2) * Math.max(1, S / 700), hold });
+}
+const GATHER = 1.6, FADE = 2.6;
+function updateMotes(dt, tp) {
+  for (const m of motes) {
+    m.age += dt; if (m.age < 0) continue;
+    if (m.age < GATHER) {
+      const t = easeOut(m.age / GATHER), bend = Math.sin(t * Math.PI) * S * 0.08;
+      m.x = lerp(m.sx, m.tx, t) + Math.cos(m.ph) * bend; m.y = lerp(m.sy, m.ty, t) + Math.sin(m.ph) * bend;
+    } else if (m.age < GATHER + m.hold) {
+      m.x = m.tx + Math.sin(time * 2 + m.ph) * 0.7; m.y = m.ty + Math.cos(time * 1.7 + m.ph) * 0.7;
+      for (const q of tp) { const dx = m.x - q.x, dy = m.y - q.y, d = Math.hypot(dx, dy); if (d < q.r * 1.4) { m.age = GATHER + m.hold; m.vx = dx / (d || 1) * 110 + q.vx * 0.3; m.vy = dy / (d || 1) * 110 + q.vy * 0.3; } }
+    } else {
+      m.vx += (Math.sin(m.y * 0.01 + time + m.ph) * 25 - m.vx * 0.5) * dt; m.vy += (-30 - m.vy * 0.5) * dt;
+      m.x += m.vx * dt; m.y += m.vy * dt;
+    }
+  }
+  motes = motes.filter(m => m.age < GATHER + m.hold + FADE);
+}
+function drawMotes() {
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for (const m of motes) {
+    if (m.age < 0) continue;
+    const a = m.age < GATHER ? 0.2 + 0.65 * (m.age / GATHER) : m.age < GATHER + m.hold ? 0.85 + Math.sin(time * 3 + m.ph) * 0.1 : 0.85 * (1 - (m.age - GATHER - m.hold) / FADE);
+    ctx.fillStyle = rgba(mix([255, 255, 255], m.col, 0.4), a * 0.8);
+    ctx.fillRect(m.x - m.sz / 2, m.y - m.sz / 2, m.sz, m.sz);
+  }
+  ctx.restore();
+}
+
+/* ---------- state ---------- */
+let time = 0, found = new Set(), finale = null, tint = [205, 210, 220], tintT = [205, 210, 220], tintHold = 0;
+let bloom = 0, bloomCol = WHITE, bloomX = 0, bloomY = 0, holdGlow = 0, holdCol = WHITE, flash = 0, bolts = [], nextBolt = 12;
+const NEUTRAL = [205, 210, 220];
+function activate(c, demo) {
+  const L = LANGS[c.li];
+  c.cool = 4.5; c.p = 0; c.lit = 1; c.wave = 0;
+  tintT = L.col.slice(); tintHold = 6;
+  bloom = 1; bloomCol = L.col; bloomX = c.x; bloomY = c.y;
+  motes = motes.filter(m => m.age > GATHER + m.hold);
+  spawnWord(c.li, W / 2, H * 0.54, W * 0.5, S * 0.24, [c.x, c.y, c.r], 3.4);
+  for (const t of threads) if (t.li === c.li) t.cg = 1;
+  for (const p of fog) { const dx = p.x - c.x, dy = p.y - c.y, d = Math.hypot(dx, dy) || 1; if (d < Math.max(W, H) * 0.5) { p.vx += dx / d * 40; p.vy += dy / d * 40; } }
+  makeBolt(); chord(L.note, false); rumble(0.5);
+  if (!demo) { found.add(c.li); if (found.size === LANGS.length && !finale) setTimeout(startFinale, 4200); }
+}
+function startFinale() {
+  motes = [];
+  const gapY = Math.min(H * 0.08, S * 0.15), y0 = H * 0.5 - gapY * 2.5;
+  finale = { t: 0, textY: Math.min(H * 0.86, y0 + gapY * 6.1) };
+  LANGS.forEach((L, i) => spawnWord(i, W / 2, y0 + i * gapY, W * 0.42, Math.min(gapY * 0.72, S * 0.12), [circles[i].x, circles[i].y, circles[i].r], 6.5));
+  for (const t of threads) t.cg = 1;
+  bloom = 1; bloomCol = [255, 245, 225]; bloomX = W / 2; bloomY = H * 0.5; tintT = [235, 225, 205]; tintHold = 9;
+  LANGS.forEach((L, i) => tone(L.note, 2.8, 0.05, 'sine', i * 0.18));
+  setTimeout(() => chord(220, true), 1200);
+  makeBolt(); rumble(0.7);
+}
+
+/* ---------- lightning ---------- */
+function makeBolt() {
+  const x0 = rand(0.15, 0.85) * W, y1 = rand(0.3, 0.6) * H, main = [[x0, -10]];
+  let x = x0, y = -10;
+  while (y < y1) { y += rand(H * 0.02, H * 0.05); x += rand(-W * 0.035, W * 0.035); main.push([x, Math.min(y, y1)]); }
+  const branches = [];
+  for (let b = 0; b < 2; b++) {
+    const st = main[(rand(2, main.length - 2)) | 0]; if (!st) continue;
+    const br = [st.slice()]; let bx = st[0], by = st[1]; const dir = Math.random() < 0.5 ? -1 : 1;
+    for (let k = 0; k < 5; k++) { bx += dir * rand(W * 0.01, W * 0.03); by += rand(H * 0.012, H * 0.03); br.push([bx, by]); }
+    branches.push(br);
+  }
+  bolts.push({ main, branches, age: 0 });
+  flash = Math.max(flash, 0.4);
+}
+
+/* ---------- floor line of text ---------- */
+let fallen = [];
+function release(t) {
+  t.state = 'gone'; t.regrow = 0; flash = Math.max(flash, 0.2);
+  for (const n of t.nodes) fallen.push({ ch: n.ch, x: n.x, y: n.y, vx: (n.x - n.px) * 30, vy: rand(0, 60), s: n.x, fall: t.size, landed: false, blend: 0, age: 0, life: rand(35, 50), li: t.li });
+  tone(LANGS[t.li].note / 2, 1.8, 0.05, 'sine');
+  if (fallen.length > 260) fallen.splice(0, fallen.length - 260);
+}
+const lineY = x => floorY + Math.sin(x * 0.006 + time * 0.12) * H * 0.008;
+
+/* ---------- update ---------- */
+function update(dt) {
+  if (ptr.px > -9000) { ptr.vx = lerp(ptr.vx, (ptr.x - ptr.px) / Math.max(dt, 0.001), 0.3); ptr.vy = lerp(ptr.vy, (ptr.y - ptr.py) / Math.max(dt, 0.001), 0.3); }
+  ptr.px = ptr.x; ptr.py = ptr.y;
+  if (ptr.on) { ptr.trail.push([ptr.x, ptr.y]); if (ptr.trail.length > 12) ptr.trail.shift(); } else ptr.trail = [];
+  if (hands) processHands(dt);
+
+  const tp = [];
+  for (const h of handState) if (h && !h.gone) { const r = clamp(h.size * 0.3, 12, S * 0.07); for (const j of TOUCH) tp.push({ x: h.p[j][0], y: h.p[j][1], vx: h.v[j][0], vy: h.v[j][1], r }); }
+  if (ptr.on) tp.push({ x: ptr.x, y: ptr.y, vx: ptr.vx, vy: ptr.vy, r: S * 0.06 });
+  if (tp.length) lastActive = time;
+
+  const demo = time - lastActive > 8 && !finale;
+  ghost.a = lerp(ghost.a, demo ? 1 : 0, 1 - Math.pow(0.2, dt));
+  let ghostPts = null;
+  if (ghost.a > 0.02) {
+    ghost.t += dt;
+    if (ghost.t > 8.5) { ghost.t = 0; ghost.target = (ghost.target + 1 + ((Math.random() * 4) | 0)) % circles.length; }
+    ghostPts = ghostPose();
+  } else ghost.t = 0;
+
+  for (const p of fog) {
+    p.t += dt;
+    p.vx = lerp(p.vx, Math.sin(p.y * 0.002 + time * 0.08) * 8, dt * 0.2); p.vy = lerp(p.vy, -4 + Math.cos(p.x * 0.002 + time * 0.07) * 4, dt * 0.2);
+    for (const q of tp) {
+      const dx = p.x - q.x, dy = p.y - q.y, d = Math.hypot(dx, dy), R = p.s * 0.45;
+      if (d < R) { const k = (1 - d / R) * dt * 1.5 / Math.max(1, tp.length / 4); p.vx += (q.vx * 0.6 - dy / (d || 1) * 30) * k; p.vy += (q.vy * 0.6 + dx / (d || 1) * 30) * k; }
+    }
+    p.vx = clamp(p.vx, -160, 160); p.vy = clamp(p.vy, -160, 160);
+    p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt;
+    if (p.t > p.life) newPuff(p);
+  }
+
+  const damp = Math.pow(0.35, dt), g = 700;
+  for (const t of threads) {
+    if (t.state === 'gone') { t.regrow += dt; if (t.regrow > 4) { const nt = makeThread(t.li, t.x, t.near); Object.assign(t, nt); t.state = 'grow'; for (const n of t.nodes) n.vis = 0; } continue; }
+    if (t.state === 'grow') { t.regrow += dt; t.nodes.forEach((n, i) => n.vis = clamp(t.regrow * 5 - i * 0.5, 0, 1)); if (t.nodes[t.nodes.length - 1].vis >= 1) t.state = 'hang'; }
+    const ns = t.nodes, sw = t.near ? 1 : 0.4;
+    ns[0].x = ns[0].px = t.x; ns[0].y = ns[0].py = -t.gap * 0.5;
+    let lean = 0;
+    for (const q of tp) { const dx = q.x - t.x; if (Math.abs(dx) < W * 0.3) lean += dx * 0.0015; }
+    for (let i = 1; i < ns.length; i++) {
+      const n = ns[i], vx = (n.x - n.px) * damp, vy = (n.y - n.py) * damp;
+      n.px = n.x; n.py = n.y;
+      n.x += vx + Math.sin(time * 0.6 + i * 0.35 + t.x * 0.01) * 0.03 * sw + lean * (i / ns.length) * sw;
+      n.y += vy + g * dt * dt;
+    }
+    let touched = false, pull = false;
+    if (t.state === 'hang') for (const q of tp) for (let i = 1; i < ns.length; i++) {
+      const n = ns[i], dx = n.x - q.x, dy = n.y - q.y, d = Math.hypot(dx, dy), R = q.r + t.size * 0.4;
+      if (d < R) {
+        const push = (R - d) / (d || 1) * sw;
+        n.x += dx * push * 0.6 + q.vx * dt * 0.5 * sw; n.y += dy * push * 0.25 + q.vy * dt * 0.25 * sw;
+        if (n.glow < 0.5 && time - t.pluck > 0.22) { tone(LANGS[t.li].note * (i % 2 ? 1 : 2), 1.6, t.near ? 0.045 : 0.025, 'sine'); t.pluck = time; }
+        n.glow = 1; touched = true; if (q.vy > 600) pull = true;
+      }
+    }
+    for (let it = 0; it < 5; it++) for (let i = 1; i < ns.length; i++) {
+      const a = ns[i - 1], b = ns[i], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1, diff = (d - t.gap) / d;
+      if (i === 1) { b.x -= dx * diff; b.y -= dy * diff; } else { a.x += dx * diff * 0.5; a.y += dy * diff * 0.5; b.x -= dx * diff * 0.5; b.y -= dy * diff * 0.5; }
+    }
+    for (const n of ns) n.glow = Math.max(0, n.glow - dt * 0.8);
+    t.cg = Math.max(0, t.cg - dt * (finale ? 0.08 : 0.18));
+    if (t.near) { t.touch = touched ? t.touch + dt : Math.max(0, t.touch - dt * 0.6); if (t.state === 'hang' && (t.touch > 1.6 || pull)) release(t); }
+  }
+
+  for (const f of fallen) {
+    f.age += dt;
+    if (!f.landed) { f.vy += 1100 * dt; f.x += f.vx * dt; f.y += f.vy * dt; f.vx *= Math.pow(0.4, dt); if (f.y >= lineY(f.x) - 3) { f.landed = true; f.s = f.x; } }
+    else { f.blend = Math.min(1, f.blend + dt * 1.2); f.s += 10 * dt; }
+  }
+  const lane = fallen.filter(f => f.landed).sort((a, b) => a.s - b.s), lg = S * 0.03;
+  for (let it = 0; it < 2; it++) for (let i = 1; i < lane.length; i++) { const o = lane[i].s - lane[i - 1].s; if (o < lg) { const pu = (lg - o) * 0.5; lane[i].s += pu; lane[i - 1].s -= pu * 0.6; } }
+  fallen = fallen.filter(f => f.age < f.life && f.s < W + 40);
+
+  const pts = tp.slice();
+  if (ghostPts && ghost.a > 0.5) { const pc = [0, 5, 9, 13, 17].reduce((a, j) => [a[0] + ghostPts[j][0] / 5, a[1] + ghostPts[j][1] / 5], [0, 0]); pts.push({ x: pc[0], y: pc[1], ghost: true }); }
+  holdGlow = 0;
+  for (const c of circles) {
+    c.cool = Math.max(0, c.cool - dt); c.lit = Math.max(0, c.lit - dt * 0.2);
+    if (c.wave >= 0) { c.wave += dt; if (c.wave > 2) c.wave = -1; }
+    let over = false, byGhost = false;
+    for (const q of pts) if (Math.hypot(q.x - c.x, q.y - c.y) < c.r * 1.2) { over = true; byGhost = !!q.ghost; break; }
+    if (c.cool <= 0 && over && !finale) c.p = Math.min(1, c.p + dt * 1.25); else c.p = Math.max(0, c.p - dt * 1.5);
+    if (c.p > holdGlow) { holdGlow = c.p; holdCol = LANGS[c.li].col; }
+    if (c.p >= 1) activate(c, byGhost);
+  }
+  updateMotes(dt, tp);
+
+  tintHold -= dt; if (tintHold <= 0) tintT = NEUTRAL.slice();
+  for (let k = 0; k < 3; k++) tint[k] = lerp(tint[k], tintT[k], 1 - Math.pow(0.3, dt));
+  bloom *= Math.pow(0.3, dt); flash *= Math.pow(0.01, dt);
+  nextBolt -= dt; if (nextBolt <= 0) { makeBolt(); rumble(0.35); nextBolt = rand(10, 20); }
+  if (finale) { finale.t += dt; if (finale.t > 11) { finale = null; found.clear(); } }
+  if (windF && AC) windF.frequency.setTargetAtTime(380 + Math.sin(time * 0.2) * 160, AC.currentTime, 0.5);
+  return ghostPts;
+}
+
+/* ---------- draw ---------- */
+function drawBackground() {
+  ctx.fillStyle = '#040405'; ctx.fillRect(0, 0, W, H);
+  const g = ctx.createRadialGradient(W / 2, -H * 0.1, 0, W / 2, -H * 0.1, H * 1.2);
+  g.addColorStop(0, rgba(tint, 0.24)); g.addColorStop(0.55, rgba(tint, 0.07)); g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+}
+function drawFog(layerC, layerX, front, alpha) {
+  const w = layerC.width, h = layerC.height, sc = w / W;
+  layerX.globalCompositeOperation = 'source-over'; layerX.clearRect(0, 0, w, h);
+  for (const p of fog) {
+    if (p.front !== front) continue;
+    layerX.globalAlpha = p.a * ease(clamp(p.t / 4, 0, 1)) * ease(clamp((p.life - p.t) / 5, 0, 1));
+    layerX.save(); layerX.translate(p.x * sc, p.y * sc); layerX.rotate(p.rot);
+    const s = p.s * sc; layerX.drawImage(TEX[p.tex], -s / 2, -s / 2, s, s);
+    layerX.restore();
+  }
+  layerX.globalAlpha = 1; layerX.globalCompositeOperation = 'source-atop';
+  layerX.fillStyle = rgba(mix([228, 230, 236], tint, 0.5), 0.85); layerX.fillRect(0, 0, w, h);
+  ctx.save(); ctx.globalAlpha = Math.min(1, alpha * (1 + flash * 1.5)); ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(layerC, 0, 0, W, H); ctx.restore();
+}
+function drawBolts(dt) {
+  for (const b of bolts) {
+    b.age += dt;
+    const fl = b.age < 0.07 ? 1 : b.age < 0.13 ? 0.2 : b.age < 0.2 ? 0.8 : Math.max(0, 1 - (b.age - 0.2) / 0.3);
+    if (fl <= 0) continue;
+    const c = mix([235, 240, 255], tint, 0.3);
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    for (const [w, a] of [[S * 0.02, 0.05], [S * 0.008, 0.14], [Math.max(1.2, S * 0.0025), 0.6]]) {
+      ctx.strokeStyle = rgba(c, a * fl); ctx.lineWidth = w;
+      ctx.beginPath(); b.main.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke();
+      ctx.lineWidth = w * 0.5;
+      for (const br of b.branches) { ctx.beginPath(); br.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke(); }
+    }
+    ctx.restore();
+  }
+  bolts = bolts.filter(b => b.age < 0.55);
+}
+function drawThreads(near) {
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const t of threads) {
+    if (t.near !== near || t.state === 'gone') continue;
+    const col = mix(WHITE, LANGS[t.li].col, t.cg), baseA = near ? 0.9 : 0.4;
+    ctx.font = `500 ${t.size}px ${FONT}`;
+    const ns = t.nodes;
+    ctx.strokeStyle = rgba(col, baseA * 0.18); ctx.lineWidth = Math.max(0.5, S * 0.0012);
+    ctx.beginPath(); ctx.moveTo(ns[0].x, -10); for (const n of ns) if (n.vis > 0) ctx.lineTo(n.x, n.y); ctx.stroke();
+    for (let i = 1; i < ns.length; i++) {
+      const n = ns[i]; if (n.vis <= 0) continue;
+      const prev = ns[i - 1], ang = Math.atan2(n.x - prev.x, n.y - prev.y);
+      ctx.save(); ctx.translate(n.x, n.y); ctx.rotate(-ang * 0.8);
+      if (n.glow > 0.05 || t.cg > 0.05) { ctx.shadowColor = rgba(mix(col, [255, 255, 255], 0.5), Math.max(n.glow, t.cg)); ctx.shadowBlur = t.size * 0.5 * Math.max(n.glow, t.cg); }
+      ctx.fillStyle = rgba(mix(col, [255, 255, 255], n.glow * 0.6), clamp(baseA * n.vis * (1 + n.glow * 0.3 + t.cg * 0.3), 0, 1));
+      ctx.fillText(n.ch, 0, 0);
+      ctx.restore();
+    }
+  }
+}
+function drawFallen() {
+  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+  const size = S * 0.03;
+  for (const f of fallen) {
+    let x = f.x, y = f.y, sz = f.fall, a = 0.85;
+    if (f.landed) {
+      const b = ease(f.blend); x = lerp(f.x, f.s, b); y = lerp(f.y, lineY(f.s), b); sz = lerp(f.fall, size, b); a = lerp(0.85, 0.5, b);
+      a *= clamp(f.s / (W * 0.12), 0, 1) * clamp((W - f.s) / (W * 0.12), 0, 1) * clamp((f.life - f.age) / 5, 0, 1);
+    }
+    if (finale) a *= clamp(Math.abs(finale.t - 5.5) / 5.5, 0, 1) * 0.2;
+    if (a < 0.01) continue;
+    ctx.font = `500 ${sz}px ${FONT}`; ctx.fillStyle = rgba(WHITE, a); ctx.fillText(f.ch, x, y);
+  }
+}
+function drawCircles() {
+  for (const c of circles) {
+    const L = LANGS[c.li], k = Math.max(c.p, c.lit), isFound = found.has(c.li), col = mix(WHITE, L.col, Math.max(k, isFound ? 0.35 : 0));
+    const R = c.r * (1 + Math.sin(time * 1.1 + c.ph) * 0.03) * (1 + c.p * 0.12);
+    const g = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, R * 1.9);
+    g.addColorStop(0, rgba(col, 0.06 + k * 0.55)); g.addColorStop(0.45, rgba(col, 0.02 + k * 0.22)); g.addColorStop(1, rgba(col, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(c.x, c.y, R * 1.9, 0, 7); ctx.fill();
+    ctx.strokeStyle = rgba(col, 0.3 + k * 0.55); ctx.lineWidth = Math.max(1, S * 0.0018);
+    ctx.beginPath(); ctx.arc(c.x, c.y, R, 0, 7); ctx.stroke();
+    if (c.p > 0) { ctx.strokeStyle = rgba(L.col, 0.95); ctx.lineWidth = Math.max(2, S * 0.004); ctx.beginPath(); ctx.arc(c.x, c.y, R + S * 0.012, -Math.PI / 2, -Math.PI / 2 + c.p * Math.PI * 2); ctx.stroke(); }
+    if (c.wave >= 0) { const w = c.wave / 2, rr = R + easeOut(w) * Math.max(W, H) * 0.7; ctx.strokeStyle = rgba(L.col, (1 - w) * 0.5); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(c.x, c.y, rr, 0, 7); ctx.stroke(); }
+  }
+}
+function drawProgress() {
+  const n = LANGS.length, gap = S * 0.04, r = Math.max(3, S * 0.008), y = H * 0.95, x0 = W / 2 - gap * (n - 1) / 2;
+  LANGS.forEach((L, i) => {
+    const x = x0 + i * gap, on = found.has(i);
+    ctx.beginPath(); ctx.arc(x, y, r, 0, 7);
+    if (on) { ctx.fillStyle = rgba(L.col, 0.95); ctx.fill(); } else { ctx.strokeStyle = 'rgba(232,234,240,.35)'; ctx.lineWidth = 1; ctx.stroke(); }
+  });
+  if (finale) {
+    const a = clamp((finale.t - 2.4) / 1.2, 0, 1) * clamp((10.5 - finale.t) / 1.2, 0, 1);
+    ctx.save(); ctx.globalAlpha = a; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(245,244,240,.9)'; ctx.font = `italic 400 ${Math.max(18, S * 0.045)}px 'Instrument Serif', Georgia, serif`;
+    ctx.fillText('Six ways of saying the same thing.', W / 2, finale.textY);
+    ctx.fillStyle = 'rgba(245,244,240,.55)'; ctx.font = `italic 400 ${Math.max(15, S * 0.032)}px 'Instrument Serif', Georgia, serif`;
+    ctx.fillText('Sechs Wege, dasselbe zu sagen.', W / 2, finale.textY + Math.max(24, S * 0.055));
+    ctx.restore();
+  }
+}
+function drawColourGlow() {
+  if (holdGlow > 0.01) { ctx.fillStyle = rgba(holdCol, holdGlow * 0.12); ctx.fillRect(0, 0, W, H); }
+  if (bloom > 0.01) {
+    const g = ctx.createRadialGradient(bloomX, bloomY, 0, bloomX, bloomY, Math.max(W, H) * 1.1);
+    g.addColorStop(0, rgba(bloomCol, 0.6 * bloom)); g.addColorStop(0.5, rgba(bloomCol, 0.3 * bloom)); g.addColorStop(1, rgba(bloomCol, 0.12 * bloom));
+    ctx.save(); ctx.globalCompositeOperation = 'screen'; ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); ctx.restore();
+  }
+  if (flash > 0.01) { ctx.fillStyle = rgba(mix([215, 222, 240], tint, 0.3), flash * 0.14); ctx.fillRect(0, 0, W, H); }
+}
+function drawHandLines(p, a, size) {
+  const lw = clamp(size * 0.03, 1.2, S * 0.006);
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
+  for (const [w, al] of [[lw * 5, 0.05], [lw * 2.2, 0.13], [lw, 0.75]]) {
+    ctx.strokeStyle = `rgba(245,246,250,${al * a})`; ctx.lineWidth = w;
+    ctx.beginPath(); for (const [i, j] of BONES) { ctx.moveTo(p[i][0], p[i][1]); ctx.lineTo(p[j][0], p[j][1]); } ctx.stroke();
+  }
+  for (const j of [4, 8, 12, 16, 20]) {
+    const r = lw * 5, g = ctx.createRadialGradient(p[j][0], p[j][1], 0, p[j][0], p[j][1], r);
+    g.addColorStop(0, `rgba(255,255,255,${0.9 * a})`); g.addColorStop(0.35, `rgba(245,246,250,${0.3 * a})`); g.addColorStop(1, 'rgba(245,246,250,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p[j][0], p[j][1], r, 0, 7); ctx.fill();
+  }
+  ctx.restore();
+}
+function drawHands(ghostPts) {
+  for (const h of handState) if (h) drawHandLines(h.p, h.gone ? 1 - h.gone / 0.6 : 1, h.size);
+  if (ghostPts) drawHandLines(ghostPts, ghost.a * 0.5, S * 0.1);
+  if (ptr.on && !handState[0] && !handState[1]) {
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const tr = ptr.trail;
+    for (let i = 1; i < tr.length; i++) { ctx.strokeStyle = `rgba(245,246,250,${0.5 * i / tr.length})`; ctx.lineWidth = 3 * i / tr.length; ctx.beginPath(); ctx.moveTo(tr[i - 1][0], tr[i - 1][1]); ctx.lineTo(tr[i][0], tr[i][1]); ctx.stroke(); }
+    const r = S * 0.05, g = ctx.createRadialGradient(ptr.x, ptr.y, 0, ptr.x, ptr.y, r);
+    g.addColorStop(0, 'rgba(255,255,255,.9)'); g.addColorStop(0.3, 'rgba(245,246,250,.3)'); g.addColorStop(1, 'rgba(245,246,250,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(ptr.x, ptr.y, r, 0, 7); ctx.fill();
+    ctx.restore();
+  }
+}
+function drawVignette() {
+  const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.max(W, H) * 0.72);
+  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.6)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+}
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now; time += dt;
+  const ghostPts = update(dt);
+  drawBackground();
+  drawFog(fogB, fbX, false, 0.95);
+  drawBolts(dt);
+  drawThreads(false);
+  drawFallen();
+  drawThreads(true);
+  drawMotes();
+  drawFog(fogF, ffX, true, 0.42);
+  drawCircles();
+  drawColourGlow();
+  drawProgress();
+  drawHands(ghostPts);
+  drawVignette();
+  requestAnimationFrame(frame);
+}
+function hud(t) { hudEl.textContent = t; }
+window.__tk = { get found() { return found.size; }, get motes() { return motes.length; }, get ghost() { return +ghost.a.toFixed(2); } };
+addEventListener('resize', resize);
+resize();
+requestAnimationFrame(frame);
+
+const startEl = document.getElementById('start'), msgEl = document.getElementById('msg');
+function begin() { startEl.style.opacity = 0; setTimeout(() => startEl.style.display = 'none', 1000); audioInit(); sndBtn.style.display = 'flex'; lastActive = time - 6; }
+document.getElementById('go').addEventListener('click', () => {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { msgEl.textContent = 'This browser can\u2019t use the camera here. Use your finger or the mouse instead.'; return; }
+  begin(); startCam();
+});
+document.getElementById('touch').addEventListener('click', () => { begin(); });
+}
+</script>
+</body>
+</html>

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Threads of knowledge</title>
-<meta name="description" content="An interactive webcam installation for Feel the Knowledge, designed for vertical screens. Threads of letters hang in fog; your hands appear as lines of light. Reaching into one of six circles forms the word for knowledge in another language out of points of light; finding all six brings them together.">
+<meta name="description" content="An interactive webcam installation for Feel the Knowledge, designed for vertical screens. One thread at a time lowers out of the fog with a ring at its end; your hands appear as lines of light. Holding or pulling the ring snaps the thread, and its letters fly together into the word for knowledge in another language. Finding all six ends in a finale before the room resets.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Noto+Sans:wght@500&family=Noto+Sans+Arabic:wght@500&family=Noto+Sans+Devanagari:wght@500&family=Noto+Sans+SC:wght@500&family=Inter:wght@400;500&display=swap" rel="stylesheet">
 <style>
@@ -54,16 +54,16 @@ const FONT = "'Noto Sans','Noto Sans Arabic','Noto Sans Devanagari','Noto Sans S
 const WHITE = [232, 234, 240];
 
 const LANGS = [
-  { word: 'Wissen', nodes: ['W', 'I', 'S', 'S', 'E', 'N'], col: [242, 180, 90],  note: 220.0 },
-  { word: '\u0639\u0644\u0645', nodes: ['\u0639', '\u0644', '\u0645'], col: [70, 205, 190],  note: 261.63 },
-  { word: '\u091c\u094d\u091e\u093e\u0928', nodes: ['\u091c\u094d\u091e\u093e', '\u0928'], col: [120, 210, 140], note: 293.66 },
-  { word: '\u0437\u043d\u0430\u043d\u0438\u0435', nodes: ['\u0437', '\u043d', '\u0430', '\u043d', '\u0438', '\u0435'], col: [90, 145, 255],  note: 329.63 },
-  { word: '\u03b3\u03bd\u03ce\u03c3\u03b7', nodes: ['\u03b3', '\u03bd', '\u03ce', '\u03c3', '\u03b7'], col: [165, 130, 255], note: 392.0 },
-  { word: '\u77e5\u8bc6', nodes: ['\u77e5', '\u8bc6'], col: [225, 150, 225], note: 440.0 }
+  { word: 'Wissen', name: 'Deutsch', nodes: ['W', 'I', 'S', 'S', 'E', 'N'], col: [242, 180, 90],  note: 220.0 },
+  { word: '\u0639\u0644\u0645', name: '\u0627\u0644\u0639\u0631\u0628\u064a\u0629', rtl: true, nodes: ['\u0639', '\u0644', '\u0645'], col: [70, 205, 190],  note: 261.63 },
+  { word: '\u091c\u094d\u091e\u093e\u0928', name: '\u0939\u093f\u0928\u094d\u0926\u0940', nodes: ['\u091c\u094d\u091e\u093e', '\u0928'], col: [120, 210, 140], note: 293.66 },
+  { word: '\u0437\u043d\u0430\u043d\u0438\u0435', name: '\u0420\u0443\u0441\u0441\u043a\u0438\u0439', nodes: ['\u0437', '\u043d', '\u0430', '\u043d', '\u0438', '\u0435'], col: [90, 145, 255],  note: 329.63 },
+  { word: '\u03b3\u03bd\u03ce\u03c3\u03b7', name: '\u0395\u03bb\u03bb\u03b7\u03bd\u03b9\u03ba\u03ac', nodes: ['\u03b3', '\u03bd', '\u03ce', '\u03c3', '\u03b7'], col: [165, 130, 255], note: 392.0 },
+  { word: '\u77e5\u8bc6', name: '\u4e2d\u6587', nodes: ['\u77e5', '\u8bc6'], col: [225, 150, 225], note: 440.0 }
 ];
 
 let W = 0, H = 0, S = 0, DPR = 1, floorY = 0;
-let threads = [], circles = [];
+let decor = [];
 
 /* ---------- fog ---------- */
 const fogB = document.createElement('canvas'), fbX = fogB.getContext('2d');
@@ -100,29 +100,250 @@ function newPuff(p) {
 }
 
 /* ---------- layout ---------- */
-function makeThread(li, x, near) {
-  const lang = LANGS[li], size = S * (near ? 0.05 : 0.032), gap = size * 1.25;
-  const len = clamp(Math.round((near ? rand(0.2, 0.3) : rand(0.3, 0.42)) * H / gap), 4, 30);
-  const nodes = [];
-  for (let i = 0; i < len; i++) {
-    const ch = lang.nodes[i % (lang.nodes.length + 1)] || '\u00b7';
-    nodes.push({ ch, x, y: i * gap - gap, px: x, py: i * gap - gap, glow: 0, vis: 1, last: 0 });
-  }
-  return { li, x, near, size, gap, nodes, touch: 0, state: 'hang', regrow: 0, cg: 0, pluck: 0 };
+let RING = 40;
+function makeDecor(x) {
+  const size = S * 0.026, gap = size * 1.3, n = clamp(Math.round(rand(0.18, 0.34) * H / gap), 4, 24);
+  const pool = LANGS.flatMap(L => L.nodes), nodes = [];
+  for (let i = 0; i < n; i++) nodes.push({ ch: i % 4 === 3 ? '\u00b7' : pool[(Math.random() * pool.length) | 0], x, y: i * gap, px: x, py: i * gap });
+  return { x, size, gap, nodes };
 }
 function resize() {
   DPR = Math.min(2, window.devicePixelRatio || 1);
-  W = innerWidth; H = innerHeight; S = Math.min(W, H * 0.62); floorY = H * 0.85;
+  W = innerWidth; H = innerHeight; S = Math.min(W, H * 0.62); floorY = H * 0.86;
   cv.width = W * DPR; cv.height = H * DPR; ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   for (const c of [fogB, fogF]) { c.width = Math.ceil(W / 3); c.height = Math.ceil(H / 3); }
-  const xs = [0.1, 0.27, 0.42, 0.58, 0.73, 0.9], order = [0, 3, 1, 4, 2, 5];
-  threads = xs.map((x, i) => makeThread(order[i], x * W, i !== 2 && i !== 3));
-  const r = clamp(S * 0.075, 26, 90), cx = W < H ? 0.15 : 0.12;
-  const pos = [[cx, 0.4], [cx, 0.54], [cx, 0.68], [1 - cx, 0.4], [1 - cx, 0.54], [1 - cx, 0.68]];
-  circles = LANGS.map((L, i) => ({ li: i, x: pos[i][0] * W, y: pos[i][1] * H, r, p: 0, cool: 0, lit: 0, wave: -1, ph: rand(0, 6) }));
+  RING = clamp(S * 0.068, 24, 84);
+  decor = [0.08, 0.2, 0.8, 0.92].map(x => makeDecor(x * W));
+  if (active) { const li = active.li; active = null; lowerThread(li); }
   if (!fog.length) fog = Array.from({ length: 46 }, (_, i) => ({ front: i % 3 === 0 })).map(p => { newPuff(p); p.t = rand(0, 10); return p; });
 }
 
+/* ---------- the active thread: lowers from the fog with a ring at its end ---------- */
+let active = null, lastX = -1, nextIn = 1.2;
+function lowerThread(li) {
+  const L = LANGS[li], size = S * 0.05, gap = size * 1.3;
+  let x, tries = 0;
+  do { x = rand(0.3, 0.7) * W; } while (lastX > 0 && Math.abs(x - lastX) < W * 0.14 && tries++ < 30);
+  lastX = x;
+  const ringY = rand(0.48, 0.58) * H;
+  const n = Math.max(L.nodes.length + 1, Math.floor((ringY - RING * 1.3) / gap));
+  const pat = [...L.nodes, '\u00b7'], len = pat.length, nodes = [];
+  for (let i = 0; i < n; i++) {
+    const j = n - 1 - i, ch = pat[(((len - 2 - j) % len) + len) % len];
+    nodes.push({ ch, x, y: -gap, px: x, py: -gap, glow: 0 });
+  }
+  const ring = { x, y: -gap, px: x, py: -gap };
+  active = { li, x, size, gap, nodes, ring, seg: 0.05, t: 0, state: 'lower', p: 0, restY: 0, pluck: 0, out: 0, ghostP: 0 };
+}
+function pickNext() {
+  const left = LANGS.map((_, i) => i).filter(i => !found.has(i));
+  const pool = left.length ? left : LANGS.map((_, i) => i);
+  return pool[(Math.random() * pool.length) | 0];
+}
+
+/* ---------- attract mode: a ghost hand reaches for the ring ---------- */
+const GHOST = [[0,0],[-.35,-.15],[-.62,-.38],[-.8,-.6],[-.95,-.8],[-.35,-.9],[-.42,-1.3],[-.46,-1.55],[-.5,-1.78],[-.08,-.95],[-.08,-1.42],[-.08,-1.7],[-.08,-1.95],[.18,-.9],[.24,-1.32],[.27,-1.58],[.3,-1.8],[.4,-.78],[.5,-1.08],[.56,-1.28],[.6,-1.46]];
+let lastActive = -99, ghost = { t: 0, a: 0 };
+function ghostPose() {
+  const u = S * 0.09, r = active.ring;
+  const home = [W / 2 + (r.x < W / 2 ? u * 3 : -u * 3), H + u * 2.5], at = [r.x + u * 0.05, r.y + u * 0.62];
+  const t = ghost.t, k = t < 2.6 ? ease(t / 2.6) : t < 4.6 ? 1 : t < 6.8 ? 1 - ease((t - 4.6) / 2.2) : 0;
+  const gx = lerp(home[0], at[0], k) + Math.sin(time * 1.3) * u * 0.06, gy = lerp(home[1], at[1], k) + Math.cos(time * 1.1) * u * 0.05;
+  return { pts: GHOST.map(([x, y]) => [gx + x * u, gy + y * u]), holding: t > 2.4 && t < 4.6 };
+}
+
+/* ---------- light motes (used when a word dissolves and in the finale) ---------- */
+let motes = [];
+const glyphC = document.createElement('canvas'), glyphX = glyphC.getContext('2d', { willReadFrequently: true });
+function fitSize(word, maxW, maxSize) {
+  glyphX.font = `500 100px ${FONT}`;
+  return Math.min(maxSize, maxW / (glyphX.measureText(word).width || 100) * 100);
+}
+function wordPoints(word, size, step) {
+  glyphX.font = `500 ${size}px ${FONT}`;
+  const cw = Math.ceil(glyphX.measureText(word).width + size * 0.6), ch = Math.ceil(size * 1.7);
+  glyphC.width = cw; glyphC.height = ch;
+  glyphX.clearRect(0, 0, cw, ch); glyphX.fillStyle = '#fff'; glyphX.textAlign = 'center'; glyphX.textBaseline = 'middle';
+  glyphX.font = `500 ${size}px ${FONT}`; glyphX.fillText(word, cw / 2, ch / 2);
+  const d = glyphX.getImageData(0, 0, cw, ch).data, pts = [];
+  for (let y = 0; y < ch; y += step) for (let x = 0; x < cw; x += step) if (d[(y * cw + x) * 4 + 3] > 130) pts.push([x - cw / 2, y - ch / 2]);
+  return pts;
+}
+function updateMotes(dt) {
+  for (const m of motes) {
+    m.age += dt;
+    m.vx *= Math.pow(m.drag, dt); m.vy *= Math.pow(m.drag, dt);
+    m.vx += Math.sin(m.y * 0.01 + time + m.ph) * 12 * dt; m.vy += m.lift * dt;
+    m.x += m.vx * dt; m.y += m.vy * dt;
+  }
+  motes = motes.filter(m => m.age < m.life);
+}
+function drawMotes() {
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for (const m of motes) {
+    const a = Math.min(1, m.age / 0.2) * (1 - m.age / m.life);
+    ctx.fillStyle = rgba(mix([255, 255, 255], m.col, 0.4), a * 0.85);
+    ctx.fillRect(m.x - m.sz / 2, m.y - m.sz / 2, m.sz, m.sz);
+  }
+  ctx.restore();
+}
+
+/* ---------- the word: letters fly from the thread and become real type ---------- */
+let word = null;
+const FLY = 1.3, SHOW = 5.4, DISSOLVE = 1.2;
+function letterTargets(L, size, cx) {
+  glyphX.font = `500 ${size}px ${FONT}`;
+  const ww = glyphX.measureText(L.word).width, rtl = L.rtl, out = [];
+  for (let m = 0; m < L.nodes.length; m++) {
+    const pre = glyphX.measureText(L.nodes.slice(0, m).join('')).width, w = glyphX.measureText(L.nodes[m]).width;
+    out.push(rtl ? cx + ww / 2 - pre - w / 2 : cx - ww / 2 + pre + w / 2);
+  }
+  return out;
+}
+function snap(demo) {
+  const a = active, L = LANGS[a.li];
+  const size = fitSize(L.word, W * 0.64, S * 0.24), cy = H * 0.4, xs = letterTargets(L, size, W / 2);
+  const wl = L.nodes.length, n = a.nodes.length, flyers = [];
+  for (let m = 0; m < wl; m++) {
+    const src = a.nodes[n - wl + m] || a.ring;
+    flyers.push({ ch: L.nodes[m], sx: src.x, sy: src.y, tx: xs[m], ty: cy, delay: m * 0.07, arc: rand(-1, 1) });
+  }
+  word = { li: a.li, t: 0, size, cy, flyers, demo };
+  a.state = 'retract'; a.out = 0; a.cut = n - wl;
+  tintT = L.col.slice(); tintHold = SHOW + 1;
+  bloom = 1; bloomCol = L.col; bloomX = a.ring.x; bloomY = a.ring.y;
+  makeBolt(); chord(L.note, false); rumble(0.45);
+  if (!demo) found.add(a.li);
+}
+function dissolveWord() {
+  const L = LANGS[word.li], step = Math.max(2, Math.round(word.size / 30));
+  for (const [ox, oy] of wordPoints(L.word, word.size, step))
+    motes.push({ x: W / 2 + ox, y: word.cy + oy, vx: rand(-15, 15), vy: rand(-40, -10), drag: 0.6, lift: -18, ph: rand(0, 6), col: L.col, sz: rand(1.2, 2.2) * Math.max(1, S / 700), age: 0, life: rand(2, 3.4) });
+  const xs = letterTargets(L, word.size, W / 2);
+  L.nodes.forEach((ch, m) => fallen.push({ ch, x: xs[m], y: word.cy, vx: rand(-20, 20), vy: rand(-30, 10), s: xs[m], fall: word.size * 0.5, landed: false, blend: 0, age: 0, life: rand(40, 60), li: word.li }));
+  if (fallen.length > 200) fallen.splice(0, fallen.length - 200);
+}
+function drawWord() {
+  if (!word) return;
+  const L = LANGS[word.li], t = word.t, col = L.col;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  if (t < FLY + 0.5) {
+    for (const f of word.flyers) {
+      const k = clamp((t - f.delay) / (FLY - 0.3), 0, 1), e = easeOut(k);
+      const x = lerp(f.sx, f.tx, e) + Math.sin(e * Math.PI) * f.arc * S * 0.12, y = lerp(f.sy, f.ty, e) - Math.sin(e * Math.PI) * S * 0.06;
+      const sz = lerp(active ? active.size : word.size * 0.3, word.size, e), a = (t > FLY ? 1 - (t - FLY) / 0.5 : 1);
+      ctx.save(); ctx.globalAlpha = clamp(a, 0, 1);
+      ctx.shadowColor = rgba(col, 0.9); ctx.shadowBlur = sz * 0.3;
+      ctx.font = `500 ${sz}px ${FONT}`; ctx.fillStyle = rgba(mix([255, 255, 255], col, 0.3), 1);
+      ctx.fillText(f.ch, x, y); ctx.restore();
+    }
+  }
+  if (t > FLY - 0.1) {
+    const a = clamp((t - FLY + 0.1) / 0.6, 0, 1) * (t > SHOW ? clamp(1 - (t - SHOW) / DISSOLVE * 1.6, 0, 1) : 1);
+    if (a > 0) {
+      const breathe = 1 + Math.sin(time * 1.4) * 0.006;
+      ctx.save(); ctx.globalAlpha = a; ctx.translate(W / 2, word.cy); ctx.scale(breathe, breathe);
+      ctx.font = `500 ${word.size}px ${FONT}`;
+      ctx.shadowColor = rgba(col, 0.75); ctx.shadowBlur = word.size * 0.45;
+      ctx.fillStyle = rgba(mix([255, 255, 255], col, 0.18), 1);
+      ctx.fillText(L.word, 0, 0);
+      ctx.shadowBlur = 0; ctx.globalAlpha = a * 0.6;
+      ctx.font = `400 ${Math.max(14, S * 0.034)}px ${FONT}`; ctx.fillStyle = rgba(mix(WHITE, col, 0.4), 1);
+      ctx.fillText(L.name, 0, word.size * 0.82);
+      ctx.restore();
+    }
+  }
+}
+
+/* ---------- state ---------- */
+let time = 0, found = new Set(), finale = null, tint = [205, 210, 220], tintT = [205, 210, 220], tintHold = 0;
+let bloom = 0, bloomCol = WHITE, bloomX = 0, bloomY = 0, holdGlow = 0, holdCol = WHITE, flash = 0, bolts = [], nextBolt = 12, blackout = 0;
+const NEUTRAL = [205, 210, 220];
+
+/* ---------- finale: the six words circle, merge into light, burst and rain ---------- */
+let rain = [];
+function startFinale() {
+  const ringR = Math.min(W * 0.33, H * 0.24), parts = [];
+  LANGS.forEach((L, i) => {
+    const size = fitSize(L.word, Math.min(W * 0.34, S * 0.5), S * 0.1), step = Math.max(2, Math.round(size / 26));
+    for (const [ox, oy] of wordPoints(L.word, size, step)) parts.push({ i, ox, oy, ph: rand(0, 6.28), x: 0, y: 0, vx: 0, vy: 0, sz: rand(1.1, 2) * Math.max(1, S / 700) });
+  });
+  finale = { t: 0, ringR, parts, burst: false, played: 0 };
+  tintT = [235, 228, 210]; tintHold = 14;
+}
+function updateFinale(dt) {
+  const F = finale; F.t += dt; const t = F.t;
+  const cx = W / 2, cy = H * 0.45;
+  const k = clamp((t - 2.6) / 2.6, 0, 1), e = k * k * (3 - 2 * k);
+  const rot = t * 0.28 + e * e * 5, R = F.ringR * (1 - e), sc = 1 - e * 0.92;
+  if (!F.burst) {
+    for (const p of F.parts) {
+      const ang = -Math.PI / 2 + p.i * Math.PI / 3 + rot;
+      const jit = e * S * 0.01;
+      p.x = cx + Math.cos(ang) * R + p.ox * sc + Math.sin(time * 3 + p.ph) * jit;
+      p.y = cy + Math.sin(ang) * R + p.oy * sc + Math.cos(time * 2.7 + p.ph) * jit;
+    }
+    const steps = [2.8, 3.2, 3.6, 4.0, 4.4, 4.8];
+    while (F.played < 6 && t > steps[F.played]) { tone(LANGS[F.played].note * 2, 2.2, 0.045, 'sine'); F.played++; }
+    if (t >= 5.3) {
+      F.burst = true;
+      for (const p of F.parts) { const a = rand(0, 6.28), sp = rand(0.3, 1.6) * S; p.vx = Math.cos(a) * sp; p.vy = Math.sin(a) * sp; }
+      flash = 1; bloom = 1; bloomCol = [255, 246, 228]; bloomX = cx; bloomY = cy;
+      makeBolt(); makeBolt(); rumble(0.8); chord(220, true);
+      for (const q of fog) { const dx = q.x - cx, dy = q.y - cy, d = Math.hypot(dx, dy) || 1; q.vx += dx / d * 90; q.vy += dy / d * 90; }
+    }
+  } else {
+    for (const p of F.parts) { p.vx *= Math.pow(0.25, dt); p.vy *= Math.pow(0.25, dt); p.vy -= 10 * dt; p.x += p.vx * dt; p.y += p.vy * dt; }
+    if (t < 10.5 && Math.random() < dt * 24) {
+      const L = LANGS[(Math.random() * LANGS.length) | 0];
+      rain.push({ ch: L.nodes[(Math.random() * L.nodes.length) | 0], x: rand(0.05, 0.95) * W, y: -S * 0.05, vy: rand(0.08, 0.18) * S, sw: rand(0, 6), size: rand(0.025, 0.055) * S, col: L.col, age: 0 });
+    }
+  }
+  for (const r of rain) { r.age += dt; r.y += r.vy * dt; r.x += Math.sin(time * 0.8 + r.sw) * S * 0.02 * dt; }
+  rain = rain.filter(r => r.y < H + 40);
+  blackout = t > 11 ? clamp((t - 11) / 1.6, 0, 1) : 0;
+  if (t > 12.8) {
+    finale = null; found.clear(); rain = []; fallen = []; motes = [];
+    blackout = 1; nextIn = 1.4; tintT = NEUTRAL.slice();
+  }
+}
+function drawFinale() {
+  if (!finale) return;
+  const F = finale, t = F.t;
+  const cx = W / 2, cy = H * 0.45;
+  if (!F.burst) {
+    const k = clamp((t - 2.6) / 2.6, 0, 1);
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, S * (0.05 + k * 0.25));
+    g.addColorStop(0, `rgba(255,248,235,${0.15 + k * 0.6})`); g.addColorStop(1, 'rgba(255,248,235,0)');
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); ctx.restore();
+  }
+  const fadeIn = clamp(t / 1.4, 0, 1), fadeOut = F.burst ? clamp(1 - (t - 5.3) / 3, 0, 1) : 1;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for (const p of F.parts) {
+    const col = LANGS[p.i].col;
+    ctx.fillStyle = rgba(mix([255, 255, 255], col, F.burst ? 0.2 : 0.4), 0.85 * fadeIn * fadeOut);
+    ctx.fillRect(p.x - p.sz / 2, p.y - p.sz / 2, p.sz, p.sz);
+  }
+  ctx.restore();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const r of rain) {
+    const a = clamp(r.age / 0.6, 0, 1) * clamp((H - r.y) / (H * 0.2), 0, 1) * 0.7;
+    ctx.font = `500 ${r.size}px ${FONT}`; ctx.fillStyle = rgba(mix(WHITE, r.col, 0.55), a); ctx.fillText(r.ch, r.x, r.y);
+  }
+  const ta = clamp((t - 6.3) / 1.2, 0, 1) * clamp((11.2 - t) / 1, 0, 1);
+  if (ta > 0) {
+    ctx.save(); ctx.globalAlpha = ta;
+    ctx.fillStyle = 'rgba(248,246,240,.95)'; ctx.font = `italic 400 ${Math.max(22, S * 0.062)}px 'Instrument Serif', Georgia, serif`;
+    ctx.fillText('Six ways of saying the same thing.', W / 2, H * 0.45);
+    ctx.fillStyle = 'rgba(248,246,240,.6)'; ctx.font = `italic 400 ${Math.max(16, S * 0.04)}px 'Instrument Serif', Georgia, serif`;
+    ctx.fillText('Sechs Wege, dasselbe zu sagen.', W / 2, H * 0.45 + Math.max(30, S * 0.075));
+    ctx.restore();
+  }
+}
+
+/* ---------- floor line of text: every word found settles here ---------- */
+let fallen = [];
+const lineY = x => floorY + Math.sin(x * 0.006 + time * 0.12) * H * 0.008;
 /* ---------- sound ---------- */
 let AC = null, master = null, delayIn = null, brown = null, muted = false, windF = null;
 function audioInit() {
@@ -242,99 +463,6 @@ cv.addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') ptr.on = 
 cv.addEventListener('pointercancel', () => { ptr.on = false; });
 cv.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') ptr.on = false; });
 
-/* ---------- attract mode: a ghost hand shows what to do ---------- */
-const GHOST = [[0,0],[-.35,-.15],[-.62,-.38],[-.8,-.6],[-.95,-.8],[-.35,-.9],[-.42,-1.3],[-.46,-1.55],[-.5,-1.78],[-.08,-.95],[-.08,-1.42],[-.08,-1.7],[-.08,-1.95],[.18,-.9],[.24,-1.32],[.27,-1.58],[.3,-1.8],[.4,-.78],[.5,-1.08],[.56,-1.28],[.6,-1.46]];
-let lastActive = -99, ghost = { t: 0, target: 0, a: 0, x: 0, y: 0 };
-function ghostPose() {
-  const u = S * 0.09, g = ghost, c = circles[g.target];
-  const home = [W / 2, H * 1.05 + u * 2];
-  const at = [c.x + u * 0.05, c.y + u * 0.62];
-  let k;
-  if (g.t < 2.6) k = ease(g.t / 2.6); else if (g.t < 4.4) k = 1; else if (g.t < 6.6) k = 1 - ease((g.t - 4.4) / 2.2); else k = 0;
-  g.x = lerp(home[0], at[0], k) + Math.sin(time * 1.3) * u * 0.08; g.y = lerp(home[1], at[1], k) + Math.cos(time * 1.1) * u * 0.06;
-  const flip = c.x > W / 2 ? -1 : 1;
-  return GHOST.map(([x, y]) => [g.x + x * u * flip, g.y + y * u]);
-}
-
-/* ---------- words made of light ---------- */
-let motes = [];
-const glyphC = document.createElement('canvas'), glyphX = glyphC.getContext('2d', { willReadFrequently: true });
-function wordPoints(word, maxW, maxSize) {
-  glyphX.font = `500 100px ${FONT}`;
-  const w100 = glyphX.measureText(word).width || 100;
-  const size = Math.min(maxSize, maxW / w100 * 100);
-  const cw = Math.ceil(w100 * size / 100 + size * 0.6), ch = Math.ceil(size * 1.6);
-  glyphC.width = cw; glyphC.height = ch;
-  glyphX.clearRect(0, 0, cw, ch); glyphX.fillStyle = '#fff'; glyphX.textAlign = 'center'; glyphX.textBaseline = 'middle';
-  glyphX.font = `500 ${size}px ${FONT}`; glyphX.direction = 'inherit';
-  glyphX.fillText(word, cw / 2, ch / 2);
-  const d = glyphX.getImageData(0, 0, cw, ch).data, pts = [];
-  let step = Math.max(2, Math.round(size / 34));
-  for (let y = 0; y < ch; y += step) for (let x = 0; x < cw; x += step) if (d[(y * cw + x) * 4 + 3] > 130) pts.push([x - cw / 2, y - ch / 2]);
-  return pts;
-}
-function spawnWord(li, cx, cy, maxW, maxSize, from, hold) {
-  const L = LANGS[li];
-  for (const [ox, oy] of wordPoints(L.word, maxW, maxSize))
-    motes.push({ sx: from[0] + rand(-from[2], from[2]), sy: from[1] + rand(-from[2], from[2]), tx: cx + ox, ty: cy + oy, x: from[0], y: from[1],
-      age: -rand(0, 0.45), vx: 0, vy: 0, ph: rand(0, 6.28), col: L.col, sz: rand(1.2, 2.2) * Math.max(1, S / 700), hold });
-}
-const GATHER = 1.6, FADE = 2.6;
-function updateMotes(dt, tp) {
-  for (const m of motes) {
-    m.age += dt; if (m.age < 0) continue;
-    if (m.age < GATHER) {
-      const t = easeOut(m.age / GATHER), bend = Math.sin(t * Math.PI) * S * 0.08;
-      m.x = lerp(m.sx, m.tx, t) + Math.cos(m.ph) * bend; m.y = lerp(m.sy, m.ty, t) + Math.sin(m.ph) * bend;
-    } else if (m.age < GATHER + m.hold) {
-      m.x = m.tx + Math.sin(time * 2 + m.ph) * 0.7; m.y = m.ty + Math.cos(time * 1.7 + m.ph) * 0.7;
-      for (const q of tp) { const dx = m.x - q.x, dy = m.y - q.y, d = Math.hypot(dx, dy); if (d < q.r * 1.4) { m.age = GATHER + m.hold; m.vx = dx / (d || 1) * 110 + q.vx * 0.3; m.vy = dy / (d || 1) * 110 + q.vy * 0.3; } }
-    } else {
-      m.vx += (Math.sin(m.y * 0.01 + time + m.ph) * 25 - m.vx * 0.5) * dt; m.vy += (-30 - m.vy * 0.5) * dt;
-      m.x += m.vx * dt; m.y += m.vy * dt;
-    }
-  }
-  motes = motes.filter(m => m.age < GATHER + m.hold + FADE);
-}
-function drawMotes() {
-  ctx.save(); ctx.globalCompositeOperation = 'lighter';
-  for (const m of motes) {
-    if (m.age < 0) continue;
-    const a = m.age < GATHER ? 0.2 + 0.65 * (m.age / GATHER) : m.age < GATHER + m.hold ? 0.85 + Math.sin(time * 3 + m.ph) * 0.1 : 0.85 * (1 - (m.age - GATHER - m.hold) / FADE);
-    ctx.fillStyle = rgba(mix([255, 255, 255], m.col, 0.4), a * 0.8);
-    ctx.fillRect(m.x - m.sz / 2, m.y - m.sz / 2, m.sz, m.sz);
-  }
-  ctx.restore();
-}
-
-/* ---------- state ---------- */
-let time = 0, found = new Set(), finale = null, tint = [205, 210, 220], tintT = [205, 210, 220], tintHold = 0;
-let bloom = 0, bloomCol = WHITE, bloomX = 0, bloomY = 0, holdGlow = 0, holdCol = WHITE, flash = 0, bolts = [], nextBolt = 12;
-const NEUTRAL = [205, 210, 220];
-function activate(c, demo) {
-  const L = LANGS[c.li];
-  c.cool = 4.5; c.p = 0; c.lit = 1; c.wave = 0;
-  tintT = L.col.slice(); tintHold = 6;
-  bloom = 1; bloomCol = L.col; bloomX = c.x; bloomY = c.y;
-  motes = motes.filter(m => m.age > GATHER + m.hold);
-  spawnWord(c.li, W / 2, H * 0.54, W * 0.5, S * 0.24, [c.x, c.y, c.r], 3.4);
-  for (const t of threads) if (t.li === c.li) t.cg = 1;
-  for (const p of fog) { const dx = p.x - c.x, dy = p.y - c.y, d = Math.hypot(dx, dy) || 1; if (d < Math.max(W, H) * 0.5) { p.vx += dx / d * 40; p.vy += dy / d * 40; } }
-  makeBolt(); chord(L.note, false); rumble(0.5);
-  if (!demo) { found.add(c.li); if (found.size === LANGS.length && !finale) setTimeout(startFinale, 4200); }
-}
-function startFinale() {
-  motes = [];
-  const gapY = Math.min(H * 0.08, S * 0.15), y0 = H * 0.5 - gapY * 2.5;
-  finale = { t: 0, textY: Math.min(H * 0.86, y0 + gapY * 6.1) };
-  LANGS.forEach((L, i) => spawnWord(i, W / 2, y0 + i * gapY, W * 0.42, Math.min(gapY * 0.72, S * 0.12), [circles[i].x, circles[i].y, circles[i].r], 6.5));
-  for (const t of threads) t.cg = 1;
-  bloom = 1; bloomCol = [255, 245, 225]; bloomX = W / 2; bloomY = H * 0.5; tintT = [235, 225, 205]; tintHold = 9;
-  LANGS.forEach((L, i) => tone(L.note, 2.8, 0.05, 'sine', i * 0.18));
-  setTimeout(() => chord(220, true), 1200);
-  makeBolt(); rumble(0.7);
-}
-
 /* ---------- lightning ---------- */
 function makeBolt() {
   const x0 = rand(0.15, 0.85) * W, y1 = rand(0.3, 0.6) * H, main = [[x0, -10]];
@@ -351,15 +479,6 @@ function makeBolt() {
   flash = Math.max(flash, 0.4);
 }
 
-/* ---------- floor line of text ---------- */
-let fallen = [];
-function release(t) {
-  t.state = 'gone'; t.regrow = 0; flash = Math.max(flash, 0.2);
-  for (const n of t.nodes) fallen.push({ ch: n.ch, x: n.x, y: n.y, vx: (n.x - n.px) * 30, vy: rand(0, 60), s: n.x, fall: t.size, landed: false, blend: 0, age: 0, life: rand(35, 50), li: t.li });
-  tone(LANGS[t.li].note / 2, 1.8, 0.05, 'sine');
-  if (fallen.length > 260) fallen.splice(0, fallen.length - 260);
-}
-const lineY = x => floorY + Math.sin(x * 0.006 + time * 0.12) * H * 0.008;
 
 /* ---------- update ---------- */
 function update(dt) {
@@ -370,17 +489,14 @@ function update(dt) {
 
   const tp = [];
   for (const h of handState) if (h && !h.gone) { const r = clamp(h.size * 0.3, 12, S * 0.07); for (const j of TOUCH) tp.push({ x: h.p[j][0], y: h.p[j][1], vx: h.v[j][0], vy: h.v[j][1], r }); }
-  if (ptr.on) tp.push({ x: ptr.x, y: ptr.y, vx: ptr.vx, vy: ptr.vy, r: S * 0.06 });
+  if (ptr.on) tp.push({ x: ptr.x, y: ptr.y, vx: ptr.vx, vy: ptr.vy, r: S * 0.05 });
   if (tp.length) lastActive = time;
 
-  const demo = time - lastActive > 8 && !finale;
+  const a = active;
+  const demo = time - lastActive > 8 && !finale && !word && a && a.state === 'hang';
   ghost.a = lerp(ghost.a, demo ? 1 : 0, 1 - Math.pow(0.2, dt));
-  let ghostPts = null;
-  if (ghost.a > 0.02) {
-    ghost.t += dt;
-    if (ghost.t > 8.5) { ghost.t = 0; ghost.target = (ghost.target + 1 + ((Math.random() * 4) | 0)) % circles.length; }
-    ghostPts = ghostPose();
-  } else ghost.t = 0;
+  let gp = null;
+  if (ghost.a > 0.02 && a && a.state === 'hang') { ghost.t += dt; if (ghost.t > 8.5) ghost.t = 0; gp = ghostPose(); } else if (ghost.a <= 0.02) ghost.t = 0;
 
   for (const p of fog) {
     p.t += dt;
@@ -394,69 +510,100 @@ function update(dt) {
     if (p.t > p.life) newPuff(p);
   }
 
-  const damp = Math.pow(0.35, dt), g = 700;
-  for (const t of threads) {
-    if (t.state === 'gone') { t.regrow += dt; if (t.regrow > 4) { const nt = makeThread(t.li, t.x, t.near); Object.assign(t, nt); t.state = 'grow'; for (const n of t.nodes) n.vis = 0; } continue; }
-    if (t.state === 'grow') { t.regrow += dt; t.nodes.forEach((n, i) => n.vis = clamp(t.regrow * 5 - i * 0.5, 0, 1)); if (t.nodes[t.nodes.length - 1].vis >= 1) t.state = 'hang'; }
-    const ns = t.nodes, sw = t.near ? 1 : 0.4;
-    ns[0].x = ns[0].px = t.x; ns[0].y = ns[0].py = -t.gap * 0.5;
-    let lean = 0;
-    for (const q of tp) { const dx = q.x - t.x; if (Math.abs(dx) < W * 0.3) lean += dx * 0.0015; }
+  const damp = Math.pow(0.35, dt), g = 800;
+  for (const d of decor) {
+    const ns = d.nodes; ns[0].x = d.x; ns[0].y = -d.gap * 0.5;
+    let lean = 0; for (const q of tp) { const dx = q.x - d.x; if (Math.abs(dx) < W * 0.25) lean += dx * 0.0008; }
     for (let i = 1; i < ns.length; i++) {
-      const n = ns[i], vx = (n.x - n.px) * damp, vy = (n.y - n.py) * damp;
-      n.px = n.x; n.py = n.y;
-      n.x += vx + Math.sin(time * 0.6 + i * 0.35 + t.x * 0.01) * 0.03 * sw + lean * (i / ns.length) * sw;
-      n.y += vy + g * dt * dt;
+      const n = ns[i], vx = (n.x - n.px) * damp, vy = (n.y - n.py) * damp; n.px = n.x; n.py = n.y;
+      n.x += vx + Math.sin(time * 0.5 + i * 0.4 + d.x) * 0.02 + lean * i / ns.length; n.y += vy + g * dt * dt;
     }
-    let touched = false, pull = false;
-    if (t.state === 'hang') for (const q of tp) for (let i = 1; i < ns.length; i++) {
-      const n = ns[i], dx = n.x - q.x, dy = n.y - q.y, d = Math.hypot(dx, dy), R = q.r + t.size * 0.4;
-      if (d < R) {
-        const push = (R - d) / (d || 1) * sw;
-        n.x += dx * push * 0.6 + q.vx * dt * 0.5 * sw; n.y += dy * push * 0.25 + q.vy * dt * 0.25 * sw;
-        if (n.glow < 0.5 && time - t.pluck > 0.22) { tone(LANGS[t.li].note * (i % 2 ? 1 : 2), 1.6, t.near ? 0.045 : 0.025, 'sine'); t.pluck = time; }
-        n.glow = 1; touched = true; if (q.vy > 600) pull = true;
+    for (let it = 0; it < 4; it++) for (let i = 1; i < ns.length; i++) {
+      const p0 = ns[i - 1], p1 = ns[i], dx = p1.x - p0.x, dy = p1.y - p0.y, dd = Math.hypot(dx, dy) || 1, diff = (dd - d.gap) / dd;
+      if (i === 1) { p1.x -= dx * diff; p1.y -= dy * diff; } else { p0.x += dx * diff * 0.5; p0.y += dy * diff * 0.5; p1.x -= dx * diff * 0.5; p1.y -= dy * diff * 0.5; }
+    }
+  }
+
+  holdGlow = 0;
+  if (a) {
+    a.t += dt;
+    const ns = a.nodes, r = a.ring;
+    if (a.state === 'lower') { a.seg = a.gap * ease(clamp(a.t / 2.8, 0, 1)) + 0.05; if (a.t > 3.4) { a.state = 'hang'; a.restY = r.y; tone(LANGS[a.li].note, 1.4, 0.03, 'sine'); } }
+    if (a.state !== 'retract') {
+      ns[0].x = ns[0].px = a.x; ns[0].y = ns[0].py = -a.gap * 0.5;
+      let lean = 0; for (const q of tp) { const dx = q.x - a.x; if (Math.abs(dx) < W * 0.3) lean += dx * 0.001; }
+      for (const n of ns.slice(1).concat([r])) {
+        const vx = (n.x - n.px) * damp, vy = (n.y - n.py) * damp; n.px = n.x; n.py = n.y;
+        n.x += vx + Math.sin(time * 0.6 + n.y * 0.01) * 0.02 + lean * 0.5; n.y += vy + g * dt * dt;
       }
+      let over = false, swipe = false;
+      if (a.state === 'hang') {
+        for (const q of tp) {
+          for (let i = 1; i < ns.length; i++) {
+            const n = ns[i], dx = n.x - q.x, dy = n.y - q.y, d = Math.hypot(dx, dy), R = q.r + a.size * 0.4;
+            if (d < R) {
+              const push = (R - d) / (d || 1);
+              n.x += dx * push * 0.5 + q.vx * dt * 0.4; n.y += dy * push * 0.2;
+              if (n.glow < 0.5 && time - a.pluck > 0.25) { tone(LANGS[a.li].note * (i % 2 ? 1 : 2), 1.5, 0.035, 'sine'); a.pluck = time; }
+              n.glow = 1;
+            }
+          }
+          if (Math.hypot(q.x - r.x, q.y - r.y) < RING * 1.3) { over = true; if (q.vy > 650) swipe = true; }
+        }
+        if (over) a.p = Math.min(1, a.p + dt * 0.85);
+        else if (gp && gp.holding) a.p = Math.min(0.75, a.p + dt * 0.55);
+        else a.p = Math.max(0, a.p - dt * 1.1);
+      }
+      const tug = a.p * S * 0.05;
+      for (let it = 0; it < 6; it++) {
+        for (let i = 1; i < ns.length; i++) {
+          const p0 = ns[i - 1], p1 = ns[i], dx = p1.x - p0.x, dy = p1.y - p0.y, dd = Math.hypot(dx, dy) || 1, diff = (dd - a.seg) / dd;
+          if (i === 1) { p1.x -= dx * diff; p1.y -= dy * diff; } else { p0.x += dx * diff * 0.5; p0.y += dy * diff * 0.5; p1.x -= dx * diff * 0.5; p1.y -= dy * diff * 0.5; }
+        }
+        const lst = ns[ns.length - 1], want = (a.seg / a.gap) * (RING + a.gap * 0.35) + tug;
+        const dx = r.x - lst.x, dy = r.y - lst.y, dd = Math.hypot(dx, dy) || 1, diff = (dd - want) / dd;
+        lst.x += dx * diff * 0.3; lst.y += dy * diff * 0.3; r.x -= dx * diff * 0.7; r.y -= dy * diff * 0.7;
+      }
+      for (const n of ns) n.glow = Math.max(0, n.glow - dt * 0.8);
+      holdGlow = a.p;
+      if (a.state === 'hang' && (a.p >= 1 || swipe)) snap(!over && !swipe);
+    } else {
+      a.out += dt;
+      if (a.out > 1.4) active = null;
     }
-    for (let it = 0; it < 5; it++) for (let i = 1; i < ns.length; i++) {
-      const a = ns[i - 1], b = ns[i], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1, diff = (d - t.gap) / d;
-      if (i === 1) { b.x -= dx * diff; b.y -= dy * diff; } else { a.x += dx * diff * 0.5; a.y += dy * diff * 0.5; b.x -= dx * diff * 0.5; b.y -= dy * diff * 0.5; }
+  } else if (!word && !finale) {
+    nextIn -= dt;
+    if (nextIn <= 0) { lowerThread(pickNext()); nextIn = 1.2; }
+  }
+
+  if (word) {
+    const prev = word.t; word.t += dt;
+    if (prev < SHOW && word.t >= SHOW) dissolveWord();
+    if (word.t > SHOW + DISSOLVE) {
+      const wasReal = !word.demo; word = null;
+      if (wasReal && found.size === LANGS.length) startFinale();
     }
-    for (const n of ns) n.glow = Math.max(0, n.glow - dt * 0.8);
-    t.cg = Math.max(0, t.cg - dt * (finale ? 0.08 : 0.18));
-    if (t.near) { t.touch = touched ? t.touch + dt : Math.max(0, t.touch - dt * 0.6); if (t.state === 'hang' && (t.touch > 1.6 || pull)) release(t); }
   }
 
   for (const f of fallen) {
     f.age += dt;
     if (!f.landed) { f.vy += 1100 * dt; f.x += f.vx * dt; f.y += f.vy * dt; f.vx *= Math.pow(0.4, dt); if (f.y >= lineY(f.x) - 3) { f.landed = true; f.s = f.x; } }
-    else { f.blend = Math.min(1, f.blend + dt * 1.2); f.s += 10 * dt; }
+    else { f.blend = Math.min(1, f.blend + dt * 1.2); f.s += 9 * dt; }
   }
-  const lane = fallen.filter(f => f.landed).sort((a, b) => a.s - b.s), lg = S * 0.03;
+  const lane = fallen.filter(f => f.landed).sort((p, q) => p.s - q.s), lg = S * 0.032;
   for (let it = 0; it < 2; it++) for (let i = 1; i < lane.length; i++) { const o = lane[i].s - lane[i - 1].s; if (o < lg) { const pu = (lg - o) * 0.5; lane[i].s += pu; lane[i - 1].s -= pu * 0.6; } }
   fallen = fallen.filter(f => f.age < f.life && f.s < W + 40);
 
-  const pts = tp.slice();
-  if (ghostPts && ghost.a > 0.5) { const pc = [0, 5, 9, 13, 17].reduce((a, j) => [a[0] + ghostPts[j][0] / 5, a[1] + ghostPts[j][1] / 5], [0, 0]); pts.push({ x: pc[0], y: pc[1], ghost: true }); }
-  holdGlow = 0;
-  for (const c of circles) {
-    c.cool = Math.max(0, c.cool - dt); c.lit = Math.max(0, c.lit - dt * 0.2);
-    if (c.wave >= 0) { c.wave += dt; if (c.wave > 2) c.wave = -1; }
-    let over = false, byGhost = false;
-    for (const q of pts) if (Math.hypot(q.x - c.x, q.y - c.y) < c.r * 1.2) { over = true; byGhost = !!q.ghost; break; }
-    if (c.cool <= 0 && over && !finale) c.p = Math.min(1, c.p + dt * 1.25); else c.p = Math.max(0, c.p - dt * 1.5);
-    if (c.p > holdGlow) { holdGlow = c.p; holdCol = LANGS[c.li].col; }
-    if (c.p >= 1) activate(c, byGhost);
-  }
-  updateMotes(dt, tp);
+  updateMotes(dt);
+  if (finale) updateFinale(dt); else blackout = Math.max(0, blackout - dt * 0.6);
 
   tintHold -= dt; if (tintHold <= 0) tintT = NEUTRAL.slice();
   for (let k = 0; k < 3; k++) tint[k] = lerp(tint[k], tintT[k], 1 - Math.pow(0.3, dt));
+  if (a) holdCol = LANGS[a.li].col;
   bloom *= Math.pow(0.3, dt); flash *= Math.pow(0.01, dt);
-  nextBolt -= dt; if (nextBolt <= 0) { makeBolt(); rumble(0.35); nextBolt = rand(10, 20); }
-  if (finale) { finale.t += dt; if (finale.t > 11) { finale = null; found.clear(); } }
+  nextBolt -= dt; if (nextBolt <= 0) { makeBolt(); rumble(0.3); nextBolt = rand(10, 20); }
   if (windF && AC) windF.frequency.setTargetAtTime(380 + Math.sin(time * 0.2) * 160, AC.currentTime, 0.5);
-  return ghostPts;
+  return gp;
 }
 
 /* ---------- draw ---------- */
@@ -488,8 +635,8 @@ function drawBolts(dt) {
     if (fl <= 0) continue;
     const c = mix([235, 240, 255], tint, 0.3);
     ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-    for (const [w, a] of [[S * 0.02, 0.05], [S * 0.008, 0.14], [Math.max(1.2, S * 0.0025), 0.6]]) {
-      ctx.strokeStyle = rgba(c, a * fl); ctx.lineWidth = w;
+    for (const [w, al] of [[S * 0.02, 0.05], [S * 0.008, 0.14], [Math.max(1.2, S * 0.0025), 0.6]]) {
+      ctx.strokeStyle = rgba(c, al * fl); ctx.lineWidth = w;
       ctx.beginPath(); b.main.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke();
       ctx.lineWidth = w * 0.5;
       for (const br of b.branches) { ctx.beginPath(); br.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke(); }
@@ -498,69 +645,72 @@ function drawBolts(dt) {
   }
   bolts = bolts.filter(b => b.age < 0.55);
 }
-function drawThreads(near) {
+function drawDecor() {
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  for (const t of threads) {
-    if (t.near !== near || t.state === 'gone') continue;
-    const col = mix(WHITE, LANGS[t.li].col, t.cg), baseA = near ? 0.9 : 0.4;
-    ctx.font = `500 ${t.size}px ${FONT}`;
-    const ns = t.nodes;
-    ctx.strokeStyle = rgba(col, baseA * 0.18); ctx.lineWidth = Math.max(0.5, S * 0.0012);
-    ctx.beginPath(); ctx.moveTo(ns[0].x, -10); for (const n of ns) if (n.vis > 0) ctx.lineTo(n.x, n.y); ctx.stroke();
-    for (let i = 1; i < ns.length; i++) {
-      const n = ns[i]; if (n.vis <= 0) continue;
-      const prev = ns[i - 1], ang = Math.atan2(n.x - prev.x, n.y - prev.y);
-      ctx.save(); ctx.translate(n.x, n.y); ctx.rotate(-ang * 0.8);
-      if (n.glow > 0.05 || t.cg > 0.05) { ctx.shadowColor = rgba(mix(col, [255, 255, 255], 0.5), Math.max(n.glow, t.cg)); ctx.shadowBlur = t.size * 0.5 * Math.max(n.glow, t.cg); }
-      ctx.fillStyle = rgba(mix(col, [255, 255, 255], n.glow * 0.6), clamp(baseA * n.vis * (1 + n.glow * 0.3 + t.cg * 0.3), 0, 1));
-      ctx.fillText(n.ch, 0, 0);
-      ctx.restore();
-    }
+  for (const d of decor) {
+    ctx.font = `500 ${d.size}px ${FONT}`; ctx.fillStyle = 'rgba(225,228,236,.17)';
+    for (let i = 1; i < d.nodes.length; i++) ctx.fillText(d.nodes[i].ch, d.nodes[i].x, d.nodes[i].y);
   }
+}
+function drawActive() {
+  const a = active; if (!a) return;
+  const L = LANGS[a.li], col = L.col, ns = a.nodes, r = a.ring;
+  const out = a.state === 'retract' ? ease(clamp(a.out / 1.2, 0, 1)) : 0, lift = out * H * 0.55, fade = 1 - out;
+  const last = a.state === 'retract' ? a.cut : ns.length;
+  ctx.strokeStyle = `rgba(230,232,238,${0.22 * fade})`; ctx.lineWidth = Math.max(0.6, S * 0.0014);
+  ctx.beginPath(); ctx.moveTo(a.x, -10);
+  for (let i = 0; i < last; i++) ctx.lineTo(ns[i].x, ns[i].y - lift);
+  if (a.state !== 'retract') ctx.lineTo(r.x, r.y - RING);
+  ctx.stroke();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `500 ${a.size}px ${FONT}`;
+  for (let i = 1; i < last; i++) {
+    const n = ns[i], prev = ns[i - 1], ang = Math.atan2(n.x - prev.x, n.y - prev.y);
+    ctx.save(); ctx.translate(n.x, n.y - lift); ctx.rotate(-ang * 0.8);
+    const k = Math.max(n.glow, a.p * 0.6);
+    if (k > 0.05) { ctx.shadowColor = rgba(col, k); ctx.shadowBlur = a.size * 0.6 * k; }
+    ctx.fillStyle = rgba(mix(WHITE, col, k * 0.8), 0.92 * fade);
+    ctx.fillText(n.ch, 0, 0);
+    ctx.restore();
+  }
+  if (a.state === 'retract') {
+    const k = clamp(a.out / 0.6, 0, 1);
+    ctx.strokeStyle = rgba(col, 0.8 * (1 - k)); ctx.lineWidth = Math.max(1.5, S * 0.004);
+    ctx.beginPath(); ctx.arc(r.x, r.y, RING * (1 + k * 1.6), 0, 7); ctx.stroke();
+    return;
+  }
+  const breathe = 1 + Math.sin(time * 1.6) * 0.035 * (a.state === 'hang' ? 1 : 0), R = RING * breathe;
+  const halo = ctx.createRadialGradient(r.x, r.y, R * 0.5, r.x, r.y, R * 2.4);
+  halo.addColorStop(0, rgba(mix(WHITE, col, a.p), 0.1 + a.p * 0.35)); halo.addColorStop(1, rgba(col, 0));
+  ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(r.x, r.y, R * 2.4, 0, 7); ctx.fill();
+  if (a.p > 0) {
+    const fill = ctx.createRadialGradient(r.x, r.y, 0, r.x, r.y, R);
+    fill.addColorStop(0, rgba(col, 0.55 * a.p)); fill.addColorStop(1, rgba(col, 0.1 * a.p));
+    ctx.fillStyle = fill; ctx.beginPath(); ctx.arc(r.x, r.y, R, 0, 7); ctx.fill();
+  }
+  ctx.strokeStyle = rgba(mix(WHITE, col, a.p), 0.75); ctx.lineWidth = Math.max(1.2, S * 0.0028);
+  ctx.beginPath(); ctx.arc(r.x, r.y, R, 0, 7); ctx.stroke();
+  if (a.p > 0) { ctx.strokeStyle = rgba(col, 0.95); ctx.lineWidth = Math.max(2, S * 0.005); ctx.beginPath(); ctx.arc(r.x, r.y, R + S * 0.013, -Math.PI / 2, -Math.PI / 2 + a.p * Math.PI * 2); ctx.stroke(); }
 }
 function drawFallen() {
   ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
   const size = S * 0.03;
   for (const f of fallen) {
-    let x = f.x, y = f.y, sz = f.fall, a = 0.85;
+    let x = f.x, y = f.y, sz = f.fall, al = 0.8;
     if (f.landed) {
-      const b = ease(f.blend); x = lerp(f.x, f.s, b); y = lerp(f.y, lineY(f.s), b); sz = lerp(f.fall, size, b); a = lerp(0.85, 0.5, b);
-      a *= clamp(f.s / (W * 0.12), 0, 1) * clamp((W - f.s) / (W * 0.12), 0, 1) * clamp((f.life - f.age) / 5, 0, 1);
+      const b = ease(f.blend); x = lerp(f.x, f.s, b); y = lerp(f.y, lineY(f.s), b); sz = lerp(f.fall, size, b);
+      al = lerp(0.8, 0.5, b) * clamp(f.s / (W * 0.12), 0, 1) * clamp((W - f.s) / (W * 0.12), 0, 1) * clamp((f.life - f.age) / 5, 0, 1);
     }
-    if (finale) a *= clamp(Math.abs(finale.t - 5.5) / 5.5, 0, 1) * 0.2;
-    if (a < 0.01) continue;
-    ctx.font = `500 ${sz}px ${FONT}`; ctx.fillStyle = rgba(WHITE, a); ctx.fillText(f.ch, x, y);
-  }
-}
-function drawCircles() {
-  for (const c of circles) {
-    const L = LANGS[c.li], k = Math.max(c.p, c.lit), isFound = found.has(c.li), col = mix(WHITE, L.col, Math.max(k, isFound ? 0.35 : 0));
-    const R = c.r * (1 + Math.sin(time * 1.1 + c.ph) * 0.03) * (1 + c.p * 0.12);
-    const g = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, R * 1.9);
-    g.addColorStop(0, rgba(col, 0.06 + k * 0.55)); g.addColorStop(0.45, rgba(col, 0.02 + k * 0.22)); g.addColorStop(1, rgba(col, 0));
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(c.x, c.y, R * 1.9, 0, 7); ctx.fill();
-    ctx.strokeStyle = rgba(col, 0.3 + k * 0.55); ctx.lineWidth = Math.max(1, S * 0.0018);
-    ctx.beginPath(); ctx.arc(c.x, c.y, R, 0, 7); ctx.stroke();
-    if (c.p > 0) { ctx.strokeStyle = rgba(L.col, 0.95); ctx.lineWidth = Math.max(2, S * 0.004); ctx.beginPath(); ctx.arc(c.x, c.y, R + S * 0.012, -Math.PI / 2, -Math.PI / 2 + c.p * Math.PI * 2); ctx.stroke(); }
-    if (c.wave >= 0) { const w = c.wave / 2, rr = R + easeOut(w) * Math.max(W, H) * 0.7; ctx.strokeStyle = rgba(L.col, (1 - w) * 0.5); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(c.x, c.y, rr, 0, 7); ctx.stroke(); }
+    if (al < 0.01) continue;
+    ctx.font = `500 ${sz}px ${FONT}`; ctx.fillStyle = rgba(mix(WHITE, LANGS[f.li].col, 0.35), al); ctx.fillText(f.ch, x, y);
   }
 }
 function drawProgress() {
+  if (finale) return;
   const n = LANGS.length, gap = S * 0.04, r = Math.max(3, S * 0.008), y = H * 0.95, x0 = W / 2 - gap * (n - 1) / 2;
   LANGS.forEach((L, i) => {
-    const x = x0 + i * gap, on = found.has(i);
-    ctx.beginPath(); ctx.arc(x, y, r, 0, 7);
-    if (on) { ctx.fillStyle = rgba(L.col, 0.95); ctx.fill(); } else { ctx.strokeStyle = 'rgba(232,234,240,.35)'; ctx.lineWidth = 1; ctx.stroke(); }
+    const x = x0 + i * gap; ctx.beginPath(); ctx.arc(x, y, r, 0, 7);
+    if (found.has(i)) { ctx.fillStyle = rgba(L.col, 0.95); ctx.fill(); } else { ctx.strokeStyle = 'rgba(232,234,240,.35)'; ctx.lineWidth = 1; ctx.stroke(); }
   });
-  if (finale) {
-    const a = clamp((finale.t - 2.4) / 1.2, 0, 1) * clamp((10.5 - finale.t) / 1.2, 0, 1);
-    ctx.save(); ctx.globalAlpha = a; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = 'rgba(245,244,240,.9)'; ctx.font = `italic 400 ${Math.max(18, S * 0.045)}px 'Instrument Serif', Georgia, serif`;
-    ctx.fillText('Six ways of saying the same thing.', W / 2, finale.textY);
-    ctx.fillStyle = 'rgba(245,244,240,.55)'; ctx.font = `italic 400 ${Math.max(15, S * 0.032)}px 'Instrument Serif', Georgia, serif`;
-    ctx.fillText('Sechs Wege, dasselbe zu sagen.', W / 2, finale.textY + Math.max(24, S * 0.055));
-    ctx.restore();
-  }
 }
 function drawColourGlow() {
   if (holdGlow > 0.01) { ctx.fillStyle = rgba(holdCol, holdGlow * 0.12); ctx.fillRect(0, 0, W, H); }
@@ -571,23 +721,23 @@ function drawColourGlow() {
   }
   if (flash > 0.01) { ctx.fillStyle = rgba(mix([215, 222, 240], tint, 0.3), flash * 0.14); ctx.fillRect(0, 0, W, H); }
 }
-function drawHandLines(p, a, size) {
+function drawHandLines(p, al, size) {
   const lw = clamp(size * 0.03, 1.2, S * 0.006);
   ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
-  for (const [w, al] of [[lw * 5, 0.05], [lw * 2.2, 0.13], [lw, 0.75]]) {
-    ctx.strokeStyle = `rgba(245,246,250,${al * a})`; ctx.lineWidth = w;
+  for (const [w, a2] of [[lw * 5, 0.05], [lw * 2.2, 0.13], [lw, 0.75]]) {
+    ctx.strokeStyle = `rgba(245,246,250,${a2 * al})`; ctx.lineWidth = w;
     ctx.beginPath(); for (const [i, j] of BONES) { ctx.moveTo(p[i][0], p[i][1]); ctx.lineTo(p[j][0], p[j][1]); } ctx.stroke();
   }
   for (const j of [4, 8, 12, 16, 20]) {
     const r = lw * 5, g = ctx.createRadialGradient(p[j][0], p[j][1], 0, p[j][0], p[j][1], r);
-    g.addColorStop(0, `rgba(255,255,255,${0.9 * a})`); g.addColorStop(0.35, `rgba(245,246,250,${0.3 * a})`); g.addColorStop(1, 'rgba(245,246,250,0)');
+    g.addColorStop(0, `rgba(255,255,255,${0.9 * al})`); g.addColorStop(0.35, `rgba(245,246,250,${0.3 * al})`); g.addColorStop(1, 'rgba(245,246,250,0)');
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p[j][0], p[j][1], r, 0, 7); ctx.fill();
   }
   ctx.restore();
 }
-function drawHands(ghostPts) {
+function drawHands(gp) {
   for (const h of handState) if (h) drawHandLines(h.p, h.gone ? 1 - h.gone / 0.6 : 1, h.size);
-  if (ghostPts) drawHandLines(ghostPts, ghost.a * 0.5, S * 0.1);
+  if (gp) drawHandLines(gp.pts, ghost.a * 0.5, S * 0.1);
   if (ptr.on && !handState[0] && !handState[1]) {
     ctx.save(); ctx.globalCompositeOperation = 'lighter';
     const tr = ptr.trail;
@@ -602,35 +752,37 @@ function drawVignette() {
   const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.max(W, H) * 0.72);
   g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.6)');
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  if (blackout > 0.01) { ctx.fillStyle = `rgba(0,0,0,${blackout})`; ctx.fillRect(0, 0, W, H); }
 }
 
 let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now; time += dt;
-  const ghostPts = update(dt);
+  const gp = update(dt);
   drawBackground();
   drawFog(fogB, fbX, false, 0.95);
   drawBolts(dt);
-  drawThreads(false);
+  drawDecor();
   drawFallen();
-  drawThreads(true);
+  drawActive();
   drawMotes();
-  drawFog(fogF, ffX, true, 0.42);
-  drawCircles();
+  drawFog(fogF, ffX, true, 0.4);
+  drawWord();
+  drawFinale();
   drawColourGlow();
   drawProgress();
-  drawHands(ghostPts);
+  drawHands(gp);
   drawVignette();
   requestAnimationFrame(frame);
 }
 function hud(t) { hudEl.textContent = t; }
-window.__tk = { get found() { return found.size; }, get motes() { return motes.length; }, get ghost() { return +ghost.a.toFixed(2); } };
+window.__tk = { get found() { return found.size; }, get state() { return active ? active.state : (word ? 'word' : finale ? 'finale' : 'none'); }, get li() { return active ? active.li : -1; }, get ring() { return active ? [active.ring.x, active.ring.y] : null; }, get finaleT() { return finale ? finale.t : -1; } };
 addEventListener('resize', resize);
 resize();
 requestAnimationFrame(frame);
 
 const startEl = document.getElementById('start'), msgEl = document.getElementById('msg');
-function begin() { startEl.style.opacity = 0; setTimeout(() => startEl.style.display = 'none', 1000); audioInit(); sndBtn.style.display = 'flex'; lastActive = time - 6; }
+function begin() { startEl.style.opacity = 0; setTimeout(() => startEl.style.display = 'none', 1000); audioInit(); sndBtn.style.display = 'flex'; lastActive = time - 4; }
 document.getElementById('go').addEventListener('click', () => {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { msgEl.textContent = 'This browser can\u2019t use the camera here. Use your finger or the mouse instead.'; return; }
   begin(); startCam();
